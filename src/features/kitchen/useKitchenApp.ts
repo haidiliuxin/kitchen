@@ -115,6 +115,7 @@ export function useKitchenApp() {
   const isNativePlatform = Capacitor.isNativePlatform()
   const [screen, setScreen] = useState<Screen>('discover')
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
+  const [importedDetail, setImportedDetail] = useState<Recipe | null>(null)
   const [recipesData, setRecipesData] = useState<Recipe[]>([])
   const [recommendations, setRecommendations] = useState<Recipe[]>([])
   const [searchQuery, setSearchQuery] = useState('')
@@ -156,8 +157,10 @@ export function useKitchenApp() {
   const lastNativeTranscriptRef = useRef({ text: '', at: 0 })
   const deferredQuery = useDeferredValue(searchQuery)
 
-  const selectedRecipe =
-    recipesData.find((recipe) => recipe.id === selectedRecipeId) ?? recipesData[0] ?? null
+  // Import detail is independent of the home feed's search and duration filters.
+  const findRecipe = (id: string | null) =>
+    recipesData.find(recipe => recipe.id === id) ?? (importedDetail?.id === id ? importedDetail : null)
+  const selectedRecipe = findRecipe(selectedRecipeId) ?? recipesData[0] ?? null
   const currentStep = selectedRecipe?.steps[currentStepIndex] ?? null
   const quickPrompts = selectedRecipe ? getQuickPrompts(selectedRecipe) : []
   const currentRecipeCompletions = selectedRecipe
@@ -822,7 +825,7 @@ export function useKitchenApp() {
 
   const openPrep = (recipeId?: string) => {
     const recipe = recipeId
-      ? recipesData.find((item) => item.id === recipeId) ?? selectedRecipe
+      ? findRecipe(recipeId)
       : selectedRecipe
 
     if (!recipe) {
@@ -871,7 +874,7 @@ export function useKitchenApp() {
   }
 
   const resumeCooking = (recipeId: string, stepIndex: number) => {
-    const recipe = recipesData.find((item) => item.id === recipeId)
+    const recipe = findRecipe(recipeId)
     if (!recipe) {
       return
     }
@@ -972,6 +975,7 @@ export function useKitchenApp() {
     liveCoachNote,
     setScreen,
     setSelectedRecipeId,
+    setImportedDetail,
     setSearchQuery,
     setDifficulty,
     setTimeLimit,

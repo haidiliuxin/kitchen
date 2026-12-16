@@ -155,7 +155,6 @@ function App() {
     recipeId: null,
     token: 0,
   })
-  const pendingGeneratedRecipeIdRef = useRef<string | null>(null)
   const lastRootBackAtRef = useRef(0)
   const handleAppBackRef = useRef<() => boolean>(() => true)
 
@@ -301,24 +300,6 @@ function App() {
       })
     }
   }, [app.currentStepIndex, app.screen, app.selectedRecipe])
-
-  useEffect(() => {
-    const pendingRecipeId = pendingGeneratedRecipeIdRef.current
-    if (!pendingRecipeId) {
-      return
-    }
-
-    const generatedRecipe = app.recipesData.find((recipe) => recipe.id === pendingRecipeId)
-    if (!generatedRecipe) {
-      return
-    }
-
-    pendingGeneratedRecipeIdRef.current = null
-    app.setSelectedRecipeId(pendingRecipeId)
-    app.setScreen('discover')
-    setIsImportScreenOpen(false)
-    openHomeEntry('detail', pendingRecipeId)
-  }, [app.recipesData])
 
   useEffect(() => {
     if (authState) {
@@ -555,6 +536,7 @@ function App() {
   }
 
   const handleLogout = async () => {
+    app.setImportedDetail(null)
     await logoutSession()
     setAuthState(null)
     setLoginIdentifier('')
@@ -772,15 +754,15 @@ function App() {
             {isImportScreenOpen ? (
               <ImportScreen
                 onBack={closeImportScreen}
-                recipesData={app.recipesData}
                 requestedEntry={importScreenEntryRequest}
                 onImportCompleted={() => {
                   app.setReloadNonce((previous) => previous + 1)
                 }}
-                onOpenGeneratedRecipe={(recipeId) => {
-                  pendingGeneratedRecipeIdRef.current = recipeId
-                  app.setSelectedRecipeId(recipeId)
-                  app.setReloadNonce((previous) => previous + 1)
+                onOpenGeneratedRecipe={(recipe) => {
+                  app.setImportedDetail(recipe)
+                  app.setSelectedRecipeId(recipe.id)
+                  app.setScreen('discover')
+                  openHomeEntry('detail', recipe.id)
                 }}
               />
             ) : isSearchScreenOpen ? (

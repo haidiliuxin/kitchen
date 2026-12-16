@@ -153,6 +153,10 @@ export type ImportAnalyzeResponse = {
   importedRecipes: ImportedRecipeSummary[]
 }
 
+export type ImportJobState =
+  | { status: 'pending' | 'failed'; message: string }
+  | ImportAnalyzeResponse
+
 export type RecipeFilters = {
   query?: string
   difficulty?: '全部' | Difficulty

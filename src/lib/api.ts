@@ -1,7 +1,7 @@
 import type {
   CookingHistoryEntry,
   AuthSession,
-  ImportAnalyzeResponse,
+  ImportJobState,
   ImportSourceType,
   MissingIngredient,
   PrepPlan,
@@ -154,6 +154,10 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+export function fetchRecipe(id: string, signal: AbortSignal) {
+  return requestJson<Recipe>(`/api/recipes/${encodeURIComponent(id)}`, { signal })
+}
+
 export async function fetchRecipes(filters: RecipeFilters = {}): Promise<Recipe[]> {
   const params = new URLSearchParams()
 
@@ -285,12 +289,24 @@ export async function importRecipeFromLink(url: string): Promise<{
   })
 }
 
-export async function analyzeImportLink(
-  sourceType: ImportSourceType,
-  url: string,
-): Promise<ImportAnalyzeResponse> {
-  return requestJson<ImportAnalyzeResponse>('/api/imports/analyze', {
-    method: 'POST',
-    body: JSON.stringify({ sourceType, url }),
-  })
+export type ImportTask = {
+  id: string
+  url: string
+  sourceType: ImportSourceType
+  startedAt: number
+  submitted: boolean
+}
+
+export function importStorageKey() {
+  return `kitchen-helper:pending-import:${getConfiguredApiBaseUrl()}:${getAuthSession()?.user.id ?? 'guest'}`
+}
+
+export function requestImport(task: ImportTask, signal: AbortSignal) {
+  return task.submitted
+    ? requestJson<ImportJobState>(`/api/imports/jobs/${task.id}`, { signal, cache: 'no-store' })
+    : requestJson<ImportJobState>('/api/imports/jobs', {
+        method: 'POST',
+        body: JSON.stringify({ id: task.id, sourceType: task.sourceType, url: task.url }),
+        signal,
+      })
 }

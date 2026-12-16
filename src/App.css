@@ -601,21 +601,6 @@
   min-height: 116px;
 }
 
-.import-progress-track {
-  width: 100%;
-  height: 10px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(122, 83, 52, 0.1);
-}
-
-.import-progress-value {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(to right, #ff7e5f, #feb47b);
-  transition: width 0.35s ease;
-}
-
 .import-progress-number {
   color: var(--text-strong);
   font-size: 1.15rem;
@@ -658,10 +643,6 @@
   margin: 0;
   color: var(--text-strong);
   font-size: 1.12rem;
-}
-
-.import-progress-track-overlay {
-  margin-top: 4px;
 }
 
 .import-failure-dialog {
@@ -3204,6 +3185,16 @@ button {
   border-radius: 999px;
   border: 4px solid rgba(240, 100, 35, 0.12);
   border-top-color: rgba(240, 100, 35, 0.78);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .import-progress-dialog:not(.import-failure-dialog)::before {
+    animation: import-wait 1s linear infinite;
+  }
+}
+
+@keyframes import-wait {
+  to { transform: rotate(360deg); }
 }
 
 .import-failure-dialog::before {

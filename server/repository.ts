@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   CookingHistoryEntry,
+  ImportAnalyzeResponse,
   MissingIngredient,
   PrepIngredient,
   PrepPlan,
@@ -414,6 +415,7 @@ export function saveImportedRecipe(
   ownerUserId?: string | null,
   visibility: RecipeVisibility = 'private',
   sourceType: RecipeSourceType = 'imported',
+  receipt?: { id: string; requestKey: string; result: ImportAnalyzeResponse },
 ): Recipe {
   db.exec('BEGIN')
 
@@ -589,6 +591,14 @@ export function saveImportedRecipe(
       }
     })
 
+    // A committed recipe and its acknowledgement must survive a lost response together.
+    if (receipt) {
+      if (!ownerUserId) throw new Error('导入任务缺少用户信息。')
+      db.prepare(`
+        INSERT INTO import_receipts (owner_user_id, job_id, request_key, recipe_id, result_json)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(ownerUserId, receipt.id, receipt.requestKey, recipe.id, JSON.stringify(receipt.result))
+    }
     db.exec('COMMIT')
     return {
       ...recipe,

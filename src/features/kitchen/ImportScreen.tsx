@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { analyzeImportLink } from '../../lib/api.js'
+import { useEffect, useRef, useState } from 'react'
+import { fetchRecipe } from '../../lib/api.js'
+import { useImportTask } from './useImportTask.js'
 import type { ImportedRecipeSummary, ImportSourceType, Recipe } from '../../types.js'
 
 type ImportScreenProps = {
   onBack: () => void
-  recipesData: Recipe[]
   requestedEntry: { view: 'default' | 'history'; token: number }
-  onOpenGeneratedRecipe: (recipeId: string) => void
+  onOpenGeneratedRecipe: (recipe: Recipe) => void
   onImportCompleted: () => void
 }
 
@@ -51,15 +51,12 @@ function readImportHistory(): ImportHistoryItem[] {
 
 export function ImportScreen({
   onBack,
-  recipesData,
   requestedEntry,
   onOpenGeneratedRecipe,
   onImportCompleted,
 }: ImportScreenProps) {
   const [importType, setImportType] = useState<ImportSourceType>('video')
   const [linkValue, setLinkValue] = useState('')
-  const [isAnalyzing, setIsAnalyzing] = useState(false)
-  const [analysisProgress, setAnalysisProgress] = useState(0)
   const [generatedRecipes, setGeneratedRecipes] = useState<ImportedRecipeSummary[]>([])
   const [validationMessage, setValidationMessage] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -73,25 +70,6 @@ export function ImportScreen({
     importType === 'video'
       ? '粘贴视频链接，例如教程视频、短视频或课程地址'
       : '粘贴文档链接，例如图文菜谱、云文档或网页文章地址'
-
-  useEffect(() => {
-    if (!isAnalyzing) {
-      return
-    }
-
-    const timer = window.setInterval(() => {
-      setAnalysisProgress((current) => {
-        if (current >= 90) {
-          window.clearInterval(timer)
-          return 90
-        }
-
-        return Math.min(current + 18, 90)
-      })
-    }, 260)
-
-    return () => window.clearInterval(timer)
-  }, [isAnalyzing])
 
   useEffect(() => {
     if (!requestedEntry.token) {
@@ -114,58 +92,31 @@ export function ImportScreen({
     }
   }, [importHistory])
 
-  const historyItems = useMemo<ImportHistoryItem[]>(() => {
-    const generatedHistory = generatedRecipes.map((item, index) => ({
-      id: `generated-history-${item.id}`,
-      title: item.title,
-      source: item.sourceLabel,
-      time: index === 0 ? '刚刚' : `${index + 1} 次识别前`,
-      recipeId: item.recipeId ?? undefined,
-    }))
+  const detailRequest = useRef<AbortController | null>(null)
+  const [detailStatus, setDetailStatus] = useState('')
+  useEffect(() => () => detailRequest.current?.abort(), [])
 
-    return [...generatedHistory, ...importHistory]
-  }, [generatedRecipes, importHistory])
-
-  const statusText = useMemo(() => {
-    if (validationMessage) {
-      return validationMessage
-    }
-
-    if (isAnalyzing) {
-      if (analysisProgress < 40) {
-        return '正在抓取链接内容...'
-      }
-
-      if (analysisProgress < 80) {
-        return '正在提取食材、步骤和关键火候...'
-      }
-
-      return '正在整理成标准菜谱结果...'
-    }
-
-    if (statusMessage) {
-      return statusMessage
-    }
-
-    return '先粘贴一个链接，后面这里会显示识别进度和解析结果。'
-  }, [analysisProgress, isAnalyzing, statusMessage, validationMessage])
-
-  const handleStartAnalyze = async () => {
-    if (!linkValue.trim()) {
-      setValidationMessage('请先粘贴一个视频或文档链接。')
-      return
-    }
-
-    setFailureDialog(null)
-    setValidationMessage('')
-    setStatusMessage('')
-    setGeneratedRecipes([])
-    setSelectedPreview(null)
-    setAnalysisProgress(8)
-    setIsAnalyzing(true)
-
+  const openDetail = async (recipeId: string) => {
+    detailRequest.current?.abort()
+    const controller = new AbortController()
+    detailRequest.current = controller
+    setDetailStatus('正在打开菜谱…')
+    const timeout = window.setTimeout(() => controller.abort(), 10000)
     try {
-      const result = await analyzeImportLink(importType, linkValue.trim())
+      const recipe = await fetchRecipe(recipeId, controller.signal)
+      if (!controller.signal.aborted) onOpenGeneratedRecipe(recipe)
+    } catch (error) {
+      if (detailRequest.current !== controller) return
+      setDetailStatus(error instanceof TypeError || controller.signal.aborted
+        ? '暂时连不上后台，请检查网络后再打开详情。'
+        : error instanceof Error ? error.message : '无法打开菜谱，请稍后重试。')
+    } finally {
+      window.clearTimeout(timeout)
+    }
+  }
+
+  const { task, message, seconds, start } = useImportTask(
+    (result) => {
       setGeneratedRecipes(result.importedRecipes)
       setStatusMessage(result.message)
       onImportCompleted()
@@ -177,20 +128,31 @@ export function ImportScreen({
           time: '刚刚',
           recipeId: item.recipeId ?? undefined,
         })),
-        ...previous,
+        ...previous.filter(entry => !result.importedRecipes.some(item => item.recipeId && item.recipeId === entry.recipeId)),
       ].slice(0, 20))
-      setAnalysisProgress(100)
-    } catch (error) {
-      setGeneratedRecipes([])
-      setSelectedPreview(null)
-      setAnalysisProgress(0)
-      setFailureDialog({
-        title: '导入识别失败',
-        message: error instanceof Error ? error.message : '导入识别失败，请稍后再试。',
-      })
-    } finally {
-      setIsAnalyzing(false)
+    },
+    (reason) => {
+      if (task) {
+        setLinkValue(task.url)
+        setImportType(task.sourceType)
+      }
+      setFailureDialog({ title: '导入识别失败', message: reason })
+    },
+  )
+  const isAnalyzing = Boolean(task)
+
+  const handleStartAnalyze = () => {
+    if (!linkValue.trim()) {
+      setValidationMessage('请先粘贴一个视频或文档链接。')
+      return
     }
+    setFailureDialog(null)
+    setValidationMessage('')
+    setStatusMessage('')
+    setGeneratedRecipes([])
+    setSelectedPreview(null)
+    setDetailStatus('')
+    start(importType, linkValue.trim())
   }
 
   const handleReset = () => {
@@ -200,19 +162,13 @@ export function ImportScreen({
     setGeneratedRecipes([])
     setSelectedPreview(null)
     setFailureDialog(null)
-    setIsAnalyzing(false)
-    setAnalysisProgress(0)
   }
-
-  const findPreviewRecipe = (recipeId: string | null) =>
-    recipeId ? recipesData.find((recipe) => recipe.id === recipeId) ?? null : null
 
   const renderPreviewOverlay = () => {
     if (!selectedPreview) {
       return null
     }
 
-    const previewRecipe = findPreviewRecipe(selectedPreview.recipeId)
 
     return (
       <div className="app-subpage-overlay">
@@ -247,25 +203,19 @@ export function ImportScreen({
                 </div>
               </article>
 
-              {previewRecipe ? (
-                <article className="status-card ds-card ds-card-state">
-                  <h3>{previewRecipe.subtitle.includes('草稿') ? '已生成菜谱草稿' : '已经生成完整菜谱'}</h3>
-                  <p>这份导入结果已经落进菜谱库，现在可以直接进入 {previewRecipe.title} 的详情页继续跟做。</p>
-                </article>
-              ) : (
-                <article className="status-card ds-card ds-card-state">
-                  <h3>暂时还没拿到详情页映射</h3>
-                  <p>当前导入只完成了摘要预览，等后端返回完整菜谱后，这里就能直接进入详情。</p>
-                </article>
-              )}
+              <article className="status-card ds-card ds-card-state">
+                <h3>{selectedPreview.recipeId ? '菜谱已保存' : '仅供预览'}</h3>
+                <p>{selectedPreview.recipeId ? '可以进入详情查看步骤，跟做前请核对原视频和用量。' : '暂时没有可打开的菜谱详情。'}</p>
+              </article>
 
+              {detailStatus && <p role="status">{detailStatus}</p>}
               <div className="finish-actions">
                 <button
                   type="button"
                   className="primary-button"
                   onClick={() => {
                     if (selectedPreview.recipeId) {
-                      onOpenGeneratedRecipe(selectedPreview.recipeId)
+                      void openDetail(selectedPreview.recipeId)
                     }
                   }}
                   disabled={!selectedPreview.recipeId}
@@ -308,7 +258,8 @@ export function ImportScreen({
 
           <section className="panel mobile-page-section import-history-card ds-card-section">
             <div className="import-history-list">
-              {historyItems.map((item) => (
+              {detailStatus && <p role="status">{detailStatus}</p>}
+              {importHistory.map((item) => (
                 <article key={item.id} className="import-history-item ds-card ds-card-asset">
                   <div>
                     <strong>{item.title}</strong>
@@ -316,7 +267,7 @@ export function ImportScreen({
                     <span>{item.time}</span>
                   </div>
                   {item.recipeId ? (
-                    <button className="ghost-button small-button" type="button" onClick={() => onOpenGeneratedRecipe(item.recipeId!)}>
+                    <button className="ghost-button small-button" type="button" onClick={() => void openDetail(item.recipeId!)}>
                       查看结果
                     </button>
                   ) : (
@@ -380,6 +331,7 @@ export function ImportScreen({
               清空
             </button>
           </div>
+          {(validationMessage || statusMessage) && <p role="status">{validationMessage || statusMessage}</p>}
         </section>
 
         <section className="panel mobile-page-section import-entry-card ds-card-section">
@@ -422,6 +374,7 @@ export function ImportScreen({
 
           {generatedRecipes.length > 0 ? (
             <div className="import-result-list">
+              {detailStatus && <p role="status">{detailStatus}</p>}
               {generatedRecipes.map((item) => (
                 <article key={item.id} className="import-result-item ds-card ds-card-import">
                   <span>{item.sourceLabel}</span>
@@ -443,7 +396,7 @@ export function ImportScreen({
                       type="button"
                       onClick={() => {
                         if (item.recipeId) {
-                          onOpenGeneratedRecipe(item.recipeId)
+                          void openDetail(item.recipeId)
                         }
                       }}
                       disabled={!item.recipeId}
@@ -467,11 +420,10 @@ export function ImportScreen({
             <div className="import-progress-dialog">
               <span className="section-kicker">识别状态</span>
               <h3>正在处理导入内容</h3>
-              <div className="import-progress-track import-progress-track-overlay">
-                <div className="import-progress-value" style={{ width: `${analysisProgress}%` }} />
-              </div>
-              <strong className="import-progress-number">{`${analysisProgress}%`}</strong>
-              <p className="import-progress-copy">{statusText}</p>
+              <strong className="import-progress-number" aria-live="off">已等待 {seconds} 秒</strong>
+              <p className="import-progress-copy">{message}</p>
+              <button className="ghost-button" type="button" onClick={onBack}>返回首页，稍后再看</button>
+              <p className="import-progress-copy">再次打开导入页可查看进度和结果。</p>
             </div>
           </div>
         ) : null}
