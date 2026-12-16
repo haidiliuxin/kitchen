@@ -560,7 +560,9 @@ app.post('/api/imports/analyze', async (request, response) => {
 
     response.status(201).json({
       status: 'ok',
-      message: `已根据${sourceType === 'video' ? '视频' : '文档'}链接生成菜谱：${savedRecipe.title}`,
+      message: imported.generationMode === 'fallback-draft'
+        ? `已生成草稿，请对照原链接核实步骤和用量：${savedRecipe.title}`
+        : `已根据${sourceType === 'video' ? '视频' : '文档'}链接生成菜谱：${savedRecipe.title}`,
       importedRecipes: [
         {
           id: savedRecipe.id,

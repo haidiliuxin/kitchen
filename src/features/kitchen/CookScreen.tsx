@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { formatTimer, speak } from './shared.js'
 import type { Recipe, Step } from '../../types.js'
 import type { ChatMessage, VoiceStatus } from './shared.js'
 import { buildMediaProxyUrl } from '../../lib/api.js'
+import type { CookingTimerControls } from './useCookingTimer.js'
+import { StepClipPlayer, type StepVideoSegment } from './StepClipPlayer.js'
 
 type CookScreenProps = {
   selectedRecipe: Recipe
   currentStep: Step
   currentStepIndex: number
-  timerLeft: number
-  isTimerRunning: boolean
+  timer: CookingTimerControls
   voiceEnabled: boolean
   voiceStatus: VoiceStatus
   lastVoiceCommand: string
@@ -22,8 +23,6 @@ type CookScreenProps = {
   isFinishing: boolean
   onBackToDiscover: () => void
   onJumpToStep: (nextIndex: number) => void
-  onToggleTimer: () => void
-  onResetTimer: () => void
   onToggleVoice: () => void
   onPromptClick: (question: string) => void
   onAssistantInputChange: (value: string) => void
@@ -38,11 +37,6 @@ type StepMedia =
   | { kind: 'embed'; url: string; provider: 'bilibili' | 'youtube' }
   | { kind: 'external'; url: string }
 
-type StepVideoSegment = {
-  startSeconds: number
-  endSeconds: number
-}
-
 function parseVideoUrl(value: string): URL | null {
   try {
     return new URL(value)
@@ -53,22 +47,17 @@ function parseVideoUrl(value: string): URL | null {
 
 function getYouTubeEmbedUrl(url: URL, segment?: StepVideoSegment): string | null {
   const host = url.hostname.replace(/^www\./, '')
-  if (host === 'youtu.be') {
-    const id = url.pathname.split('/').filter(Boolean)[0]
-    return id ? `https://www.youtube.com/embed/${id}?rel=0&playsinline=1` : null
-  }
-
-  if (!host.endsWith('youtube.com')) {
+  if (host !== 'youtube.com' && !host.endsWith('.youtube.com') && host !== 'youtu.be') {
     return null
   }
 
   const watchId = url.searchParams.get('v')
   const pathParts = url.pathname.split('/').filter(Boolean)
-  const embeddedId =
-    watchId ||
-    (pathParts[0] === 'shorts' || pathParts[0] === 'embed' ? pathParts[1] : undefined)
+  const embeddedId = host === 'youtu.be'
+    ? pathParts[0]
+    : watchId || (pathParts[0] === 'shorts' || pathParts[0] === 'embed' ? pathParts[1] : undefined)
 
-  if (!embeddedId) {
+  if (!embeddedId || !/^[\w-]{11}$/.test(embeddedId)) {
     return null
   }
 
@@ -79,22 +68,27 @@ function getYouTubeEmbedUrl(url: URL, segment?: StepVideoSegment): string | null
   })
 
   if (segment && segment.endSeconds > segment.startSeconds) {
-    params.set('end', String(Math.floor(segment.endSeconds)))
+    params.set('end', String(Math.ceil(segment.endSeconds)))
   }
 
   return `https://www.youtube.com/embed/${embeddedId}?${params.toString()}`
 }
 
 function getBilibiliEmbedUrl(url: URL, segment?: StepVideoSegment): string | null {
-  const segmentQuery = segment ? `&t=${Math.floor(segment.startSeconds)}` : ''
+  if (url.hostname !== 'bilibili.com' && !url.hostname.endsWith('.bilibili.com')) return null
+  const page = url.searchParams.get('p') ?? '1'
+  const params = new URLSearchParams({ page: /^\d+$/.test(page) ? page : '1', high_quality: '1', autoplay: '0' })
+  if (segment) params.set('t', String(Math.floor(segment.startSeconds)))
   const bvMatch = url.pathname.match(/\/video\/(BV[a-zA-Z0-9]+)/)
   if (bvMatch?.[1]) {
-    return `https://player.bilibili.com/player.html?bvid=${bvMatch[1]}&page=1&high_quality=1&autoplay=0${segmentQuery}`
+    params.set('bvid', bvMatch[1])
+    return `https://player.bilibili.com/player.html?${params}`
   }
 
   const avMatch = url.pathname.match(/\/video\/av(\d+)/i)
   if (avMatch?.[1]) {
-    return `https://player.bilibili.com/player.html?aid=${avMatch[1]}&page=1&high_quality=1&autoplay=0${segmentQuery}`
+    params.set('aid', avMatch[1])
+    return `https://player.bilibili.com/player.html?${params}`
   }
 
   return null
@@ -180,8 +174,7 @@ export function CookScreen({
   selectedRecipe,
   currentStep,
   currentStepIndex,
-  timerLeft,
-  isTimerRunning,
+  timer,
   voiceEnabled,
   voiceStatus,
   lastVoiceCommand,
@@ -194,15 +187,12 @@ export function CookScreen({
   isFinishing,
   onBackToDiscover,
   onJumpToStep,
-  onToggleTimer,
-  onResetTimer,
   onToggleVoice,
   onPromptClick,
   onAssistantInputChange,
   onAssistantSubmit,
   onFinishCooking,
 }: CookScreenProps) {
-  const videoRef = useRef<HTMLVideoElement | null>(null)
   const [offlineFrameIndex, setOfflineFrameIndex] = useState(0)
   const mediaUrl = currentStep.video?.url ?? ''
   const stepVideoSegment = getStepVideoSegment(selectedRecipe, currentStepIndex)
@@ -224,39 +214,8 @@ export function CookScreen({
     return () => window.clearInterval(timer)
   }, [currentStep.demoFrames])
 
-  useEffect(() => {
-    const video = videoRef.current
-    if (!video || playableStepMedia.kind !== 'video') {
-      return
-    }
-
-    const seekToStepStart = () => {
-      if (stepVideoSegment && Number.isFinite(stepVideoSegment.startSeconds)) {
-        video.currentTime = stepVideoSegment.startSeconds
-      }
-    }
-
-    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
-      seekToStepStart()
-    } else {
-      video.addEventListener('loadedmetadata', seekToStepStart, { once: true })
-    }
-
-    return () => {
-      video.removeEventListener('loadedmetadata', seekToStepStart)
-    }
-  }, [playableStepMedia.kind, playableStepMedia.kind === 'video' ? playableStepMedia.url : '', stepVideoSegment?.startSeconds])
-
-  const stopAtStepEnd = (video: HTMLVideoElement) => {
-    if (!stepVideoSegment) {
-      return
-    }
-
-    if (video.currentTime >= stepVideoSegment.endSeconds) {
-      video.pause()
-      video.currentTime = stepVideoSegment.endSeconds
-    }
-  }
+  const timerActive = timer.state === 'running' || timer.state === 'paused'
+  const suggestedMinutes = Math.min(179, Math.max(1, Math.round(currentStep.durationMinutes)))
 
   return (
     <main className="cook-layout">
@@ -314,18 +273,49 @@ export function CookScreen({
 
           <div className="timer-card">
             <div>
-              <span className="section-kicker">步骤计时器</span>
-              <h3>{formatTimer(timerLeft)}</h3>
-              <p>默认按照当前步骤建议时长计时，也可以通过语音说“计时 3 分钟”。</p>
+              <span className="section-kicker">厨房计时器</span>
+              <h3>{formatTimer(timer.state === 'idle' ? suggestedMinutes * 60 : timer.secondsLeft)}</h3>
+              {timerActive && <p>{timer.label}{timer.state === 'paused' ? ' · 已暂停' : ''}</p>}
+              {timer.state === 'finished' && <p role="status">时间到 · {timer.label}</p>}
             </div>
-            <div className="timer-actions">
-              <button className="primary-button" onClick={onToggleTimer}>
-                {isTimerRunning ? '暂停计时' : '开始计时'}
-              </button>
-              <button className="ghost-button" onClick={onResetTimer}>
-                重置为建议时长
-              </button>
-            </div>
+            {timerActive ? (
+              <div className="timer-actions">
+                <button type="button" className="primary-button" onClick={timer.state === 'running' ? timer.pause : timer.resume}>
+                  {timer.state === 'running' ? '暂停计时' : '继续计时'}
+                </button>
+                <button type="button" className="ghost-button" onClick={timer.cancel}>取消计时</button>
+              </div>
+            ) : (
+              <form
+                key={currentStepIndex}
+                className="timer-duration-form"
+                onInput={(event) => event.currentTarget.querySelector<HTMLInputElement>('[name="seconds"]')?.setCustomValidity('')}
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const data = new FormData(event.currentTarget)
+                  const seconds = Number(data.get('minutes')) * 60 + Number(data.get('seconds'))
+                  if (seconds > 0) {
+                    timer.start(seconds, currentStep.title)
+                  } else {
+                    const input = event.currentTarget.querySelector<HTMLInputElement>('[name="seconds"]')
+                    input?.setCustomValidity('计时至少需要 1 秒。')
+                    input?.reportValidity()
+                  }
+                }}
+              >
+                <label>分钟<input name="minutes" type="number" inputMode="numeric" min="0" max="179" defaultValue={suggestedMinutes} required /></label>
+                <label>秒<input name="seconds" type="number" inputMode="numeric" min="0" max="59" defaultValue="0" required /></label>
+                <button className="primary-button" type="submit">开始计时</button>
+              </form>
+            )}
+            {timer.lockScreenMessage && (
+              <div className="timer-lock-screen">
+                <p role="status">{timer.lockScreenMessage}</p>
+                <button type="button" className="ghost-button small-button" onClick={() => void timer.enableLockScreen()}>
+                  开启锁屏提醒
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="step-nav">
@@ -371,24 +361,12 @@ export function CookScreen({
                   alt={`${currentStep.title} 离线动作演示`}
                 />
               ) : playableStepMedia.kind === 'video' ? (
-                <video
-                  ref={videoRef}
-                  key={`${playableStepMedia.url}-${stepVideoSegment?.startSeconds ?? 'full'}-${stepVideoSegment?.endSeconds ?? 'full'}`}
-                  className="step-video-player"
-                  src={playableStepMedia.url}
+                <StepClipPlayer
+                  key={[currentStepIndex, playableStepMedia.url, stepVideoSegment?.startSeconds, stepVideoSegment?.endSeconds].join(':')}
+                  url={playableStepMedia.url}
                   poster={currentStep.video.posterUrl}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  onLoadedMetadata={(event) => {
-                    if (stepVideoSegment) {
-                      event.currentTarget.currentTime = stepVideoSegment.startSeconds
-                    }
-                  }}
-                  onTimeUpdate={(event) => stopAtStepEnd(event.currentTarget)}
-                >
-                  当前浏览器不支持直接播放这个视频，请打开原视频链接查看。
-                </video>
+                  segment={stepVideoSegment}
+                />
               ) : playableStepMedia.kind === 'embed' ? (
                 <iframe
                   className="step-video-player step-video-frame"
@@ -429,7 +407,10 @@ export function CookScreen({
               )}
               {playableStepMedia.kind !== 'image' && stepVideoSegment && (
                 <p className="step-video-segment">
-                  当前步骤片段：{formatTimer(stepVideoSegment.startSeconds)} - {formatTimer(stepVideoSegment.endSeconds)}
+                  {playableStepMedia.kind === 'video' ? '当前步骤片段' : '原视频参考时间'}：
+                  {formatTimer(Math.floor(stepVideoSegment.startSeconds))} - {formatTimer(Math.ceil(stepVideoSegment.endSeconds))}
+                  {playableStepMedia.kind === 'embed' && playableStepMedia.provider === 'bilibili'
+                    ? '（嵌入播放器可定位起点）' : ''}
                 </p>
               )}
               {playableStepMedia.kind !== 'image' && !stepVideoSegment && (

@@ -23,6 +23,8 @@ import {
   getWelcomeMessage,
 } from '../../lib/assistant.js'
 import type { CookingHistoryEntry, Difficulty, MissingIngredient, PrepPlan, Recipe } from '../../types.js'
+import { useCookingTimer } from './useCookingTimer.js'
+import { timerCommand } from './timerCommand.js'
 import {
   createMessage,
   speak,
@@ -117,8 +119,6 @@ export function useKitchenApp() {
   const [assistantInput, setAssistantInput] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [history, setHistory] = useState<CookingHistoryEntry[]>(() => readLocalHistory())
-  const [timerLeft, setTimerLeft] = useState(0)
-  const [isTimerRunning, setIsTimerRunning] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(false)
   const [lastVoiceCommand, setLastVoiceCommand] = useState('')
   const [wakeWords, setWakeWords] = useState(['小白下厨', '小白教练'])
@@ -127,6 +127,7 @@ export function useKitchenApp() {
   const [isHistoryLoading, setIsHistoryLoading] = useState(true)
   const [recipesError, setRecipesError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const timer = useCookingTimer((label) => setNotice(label + '：计时结束。'))
   const [isAssistantLoading, setIsAssistantLoading] = useState(false)
   const [isFinishing, setIsFinishing] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -314,26 +315,6 @@ export function useKitchenApp() {
     }
   }, [history])
 
-  useEffect(() => {
-    if (!isTimerRunning) {
-      return
-    }
-
-    const timer = window.setInterval(() => {
-      setTimerLeft((previous) => {
-        if (previous <= 1) {
-          window.clearInterval(timer)
-          setIsTimerRunning(false)
-          return 0
-        }
-
-        return previous - 1
-      })
-    }, 1000)
-
-    return () => window.clearInterval(timer)
-  }, [isTimerRunning])
-
   const jumpToStep = (nextIndex: number) => {
     if (!selectedRecipe) {
       return
@@ -341,8 +322,6 @@ export function useKitchenApp() {
 
     const safeIndex = Math.max(0, Math.min(nextIndex, selectedRecipe.steps.length - 1))
     setCurrentStepIndex(safeIndex)
-    setTimerLeft(selectedRecipe.steps[safeIndex].durationMinutes * 60)
-    setIsTimerRunning(false)
   }
 
   const submitAssistantQuestion = async (question: string) => {
@@ -371,7 +350,17 @@ export function useKitchenApp() {
 
   const handleVoiceCommand = useEffectEvent((transcript: string): boolean => {
     const normalized = transcript.replace(/\s+/g, '')
-    const minuteMatch = transcript.match(/(\d+)/)
+    if (currentStep && normalized.includes('计时')) {
+      const action = timerCommand(normalized, Math.max(1, Math.min(179, Math.round(currentStep.durationMinutes))) * 60)
+      if (action === null) return false
+      if (action === 'pause') timer.pause()
+      else if (action === 'resume') timer.resume()
+      else if (action === 'cancel') timer.cancel()
+      else if (action === 'invalid') setNotice('请设置 1 秒到 179 分 59 秒之间的计时。')
+      else if (timer.state === 'running' || timer.state === 'paused') setNotice('已有计时，请先取消再重新设置。')
+      else timer.start(action, currentStep.title)
+      return true
+    }
 
     if (normalized.includes('下一步') || normalized.includes('继续')) {
       jumpToStep(currentStepIndex + 1)
@@ -387,18 +376,6 @@ export function useKitchenApp() {
       if (currentStep) {
         void speak(`${currentStep.title}。${currentStep.voiceover}`)
       }
-      return true
-    }
-
-    if (normalized.includes('暂停计时')) {
-      setIsTimerRunning(false)
-      return true
-    }
-
-    if (normalized.includes('计时') && currentStep) {
-      const nextMinutes = minuteMatch ? Number(minuteMatch[1]) : currentStep.durationMinutes
-      setTimerLeft(nextMinutes * 60)
-      setIsTimerRunning(true)
       return true
     }
 
@@ -739,11 +716,10 @@ export function useKitchenApp() {
       return
     }
 
+    timer.prepareAudio()
     startTransition(() => {
       setScreen('cook')
       setCurrentStepIndex(0)
-      setTimerLeft(selectedRecipe.steps[0].durationMinutes * 60)
-      setIsTimerRunning(false)
       setMessages([createMessage('assistant', getWelcomeMessage(selectedRecipe))])
       setAssistantInput('')
       setNotice(null)
@@ -773,13 +749,12 @@ export function useKitchenApp() {
     }
 
     const safeIndex = Math.max(0, Math.min(stepIndex, recipe.steps.length - 1))
+    timer.prepareAudio()
 
     startTransition(() => {
       setSelectedRecipeId(recipeId)
       setScreen('cook')
       setCurrentStepIndex(safeIndex)
-      setTimerLeft(recipe.steps[safeIndex].durationMinutes * 60)
-      setIsTimerRunning(false)
       setMessages([createMessage('assistant', getWelcomeMessage(recipe))])
       setAssistantInput('')
       setNotice(null)
@@ -847,8 +822,7 @@ export function useKitchenApp() {
     assistantInput,
     messages,
     history,
-    timerLeft,
-    isTimerRunning,
+    timer,
     voiceEnabled,
     lastVoiceCommand,
     wakeWords,
@@ -873,8 +847,6 @@ export function useKitchenApp() {
     setDifficulty,
     setTimeLimit,
     setAssistantInput,
-    setIsTimerRunning,
-    setTimerLeft,
     setPrepServings,
     setVoiceEnabled,
     toggleVoice,

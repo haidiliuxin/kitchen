@@ -4,6 +4,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Recipe, Step } from '../src/types.js'
 import { callChatCompletion, getLlmRuntimeInfo, isLlmConfigured, type LlmProvider } from './llm.js'
+import { matchVideoTimeline, timedDraftClips, type TimedTextSegment, type TimelineChapter } from './video-timeline.js'
 
 const requestTimeoutMs = Number(
   process.env.LANXIN_TIMEOUT_MS ?? process.env.DEEPSEEK_TIMEOUT_MS ?? 180000,
@@ -28,21 +29,10 @@ type FetchableSource = {
   transcript: string
   transcriptSegments: TimedTextSegment[]
   timelineChapters: TimelineChapter[]
+  durationSeconds?: number
   transcriptLanguage?: string
   extractionNotes: string[]
   mediaSignals: string[]
-}
-
-type TimedTextSegment = {
-  startSeconds: number
-  endSeconds: number
-  text: string
-}
-
-type TimelineChapter = {
-  title: string
-  startSeconds: number
-  endSeconds?: number
 }
 
 type RenderedVideoExtraction = {
@@ -75,6 +65,7 @@ type YtDlpVideoInfo = {
   title?: string
   fulltitle?: string
   description?: string
+  duration?: number
   webpage_url?: string
   extractor_key?: string
   url?: string
@@ -123,20 +114,11 @@ type RecipeEvidence = {
 }
 
 let ytDlpWrapPromise: Promise<any | null> | null = null
-let youtubeTranscriptPromise: Promise<
-  ((
-    videoId: string,
-    config?: { lang?: string },
-  ) => Promise<
-    Array<{
-      text: string
-      lang?: string
-      offset?: number
-      duration?: number
-      start?: number
-    }>
-  >) | null
-> | null = null
+type YouTubeTranscriptFetcher = (
+  url: string,
+  config: { lang: string; fetch: typeof fetch },
+) => Promise<Array<{ text: string; lang?: string }>>
+let youtubeTranscriptPromise: Promise<YouTubeTranscriptFetcher | null> | null = null
 let playwrightChromiumPromise: Promise<any | null> | null = null
 
 function stripHtml(raw: string): string {
@@ -645,20 +627,7 @@ function pickYtDlpMediaUrl(info: YtDlpVideoInfo): string | undefined {
   return playableFormats[0]?.url
 }
 
-async function getYoutubeTranscriptFetcher(): Promise<
-  ((
-    videoId: string,
-    config?: { lang?: string },
-  ) => Promise<
-    Array<{
-      text: string
-      lang?: string
-      offset?: number
-      duration?: number
-      start?: number
-    }>
-  >) | null
-> {
+async function getYoutubeTranscriptFetcher(): Promise<YouTubeTranscriptFetcher | null> {
   if (youtubeTranscriptPromise) {
     return youtubeTranscriptPromise
   }
@@ -667,20 +636,7 @@ async function getYoutubeTranscriptFetcher(): Promise<
     try {
       const module = await import('youtube-transcript/dist/youtube-transcript.esm.js')
       const fetcher = (module.fetchTranscript ??
-        (module.default as { fetchTranscript?: unknown } | undefined)?.fetchTranscript) as
-        | ((
-            videoId: string,
-            config?: { lang?: string },
-          ) => Promise<
-            Array<{
-              text: string
-              lang?: string
-              offset?: number
-              duration?: number
-              start?: number
-            }>
-          >)
-        | undefined
+        (module.default as { fetchTranscript?: unknown } | undefined)?.fetchTranscript) as YouTubeTranscriptFetcher | undefined
 
       return fetcher ?? null
     } catch {
@@ -1016,11 +972,17 @@ function parseXmlLikeSubtitles(raw: string): { text: string; segments: TimedText
     TimedTextSegment[]
   >((next, match) => {
     const attrs = match[1] ?? ''
+    const startMs = attrs.match(/\bt=["'](\d+)["']/i)?.[1]
+    const durationMs = attrs.match(/\bd=["'](\d+)["']/i)?.[1]
     const start =
-      parseTimeExpression(attrs.match(/\bbegin=["']([^"']+)["']/i)?.[1]) ??
-      parseTimeExpression(attrs.match(/\bstart=["']([^"']+)["']/i)?.[1])
+      startMs === undefined
+        ? parseTimeExpression(attrs.match(/\bbegin=["']([^"']+)["']/i)?.[1]) ??
+          parseTimeExpression(attrs.match(/\bstart=["']([^"']+)["']/i)?.[1])
+        : Number(startMs) / 1000
     const explicitEnd = parseTimeExpression(attrs.match(/\bend=["']([^"']+)["']/i)?.[1])
-    const duration = parseTimeExpression(attrs.match(/\bdur=["']([^"']+)["']/i)?.[1])
+    const duration = durationMs === undefined
+      ? parseTimeExpression(attrs.match(/\bdur=["']([^"']+)["']/i)?.[1])
+      : Number(durationMs) / 1000
     const end = explicitEnd ?? (start !== null && duration !== null ? start + duration : null)
     if (start !== null && end !== null) {
       next.push({ startSeconds: start, endSeconds: end, text: match[2] ?? '' })
@@ -1041,7 +1003,7 @@ function parseXmlLikeSubtitles(raw: string): { text: string; segments: TimedText
   return { text: stripHtml(raw), segments: [] }
 }
 
-function parseVttSubtitles(raw: string): { text: string; segments: TimedTextSegment[] } {
+export function parseVttSubtitles(raw: string): { text: string; segments: TimedTextSegment[] } {
   const lines = raw.replace(/\r/g, '').split('\n')
   const segments: TimedTextSegment[] = []
 
@@ -1089,10 +1051,13 @@ function parseVttSubtitles(raw: string): { text: string; segments: TimedTextSegm
   return { text, segments: [] }
 }
 
-function parseJsonSubtitles(raw: string): { text: string; segments: TimedTextSegment[] } {
+export function parseJsonSubtitles(raw: string): { text: string; segments: TimedTextSegment[] } {
   try {
     const payload = JSON.parse(raw) as
-      | { events?: Array<{ tStartMs?: number; dDurationMs?: number; segs?: Array<{ utf8?: string }> }> }
+      | {
+          body?: Array<{ from: number; to: number; content: string }>
+          events?: Array<{ tStartMs?: number; dDurationMs?: number; segs?: Array<{ utf8?: string }> }>
+        }
       | Array<{ text?: string; start?: number; duration?: number }>
 
     if (Array.isArray(payload)) {
@@ -1125,6 +1090,12 @@ function parseJsonSubtitles(raw: string): { text: string; segments: TimedTextSeg
         .replace(/\s+/g, ' ')
         .trim()
       return { text, segments: [] }
+    }
+
+    if (Array.isArray(payload.body)) {
+      return toSubtitleParseResult(payload.body
+        .filter((item) => Number.isFinite(item?.from) && Number.isFinite(item?.to) && typeof item?.content === 'string')
+        .map(({ from, to, content }) => ({ startSeconds: from, endSeconds: to, text: content })))
     }
 
     const segments = (payload.events ?? []).reduce<TimedTextSegment[]>((next, event) => {
@@ -1181,7 +1152,7 @@ async function fetchSubtitleTrackText(track: CaptionTrack): Promise<{
     const raw = await response.text()
     const extension = (track.ext ?? '').toLowerCase()
 
-    if (extension === 'json3' || extension === 'json') {
+    if (extension === 'json3' || extension === 'json' || extension === 'bcc') {
       return parseJsonSubtitles(raw)
     }
 
@@ -1205,7 +1176,7 @@ function parseSubtitleTextByExtension(fileName: string, raw: string): {
 } {
   const extension = path.extname(fileName).replace(/^\./, '').toLowerCase()
 
-  if (extension === 'json3' || extension === 'json') {
+  if (extension === 'json3' || extension === 'json' || extension === 'bcc') {
     return parseJsonSubtitles(raw)
   }
 
@@ -1260,7 +1231,7 @@ async function fetchSubtitleFilesWithYtDlp(
 
   try {
     const files = readdirSync(tempDir)
-      .filter((fileName) => /\.(json3|json|vtt|ttml|srv3|xml)$/i.test(fileName))
+      .filter((fileName) => /\.(json3|json|bcc|vtt|ttml|srv3|xml)$/i.test(fileName))
       .sort((left, right) => {
         const score = (fileName: string) => {
           const lower = fileName.toLowerCase()
@@ -1349,7 +1320,7 @@ function isLikelyNoisyTranscriptLine(line: string): boolean {
     return true
   }
 
-  if (trimmed.length <= 3) {
+  if (trimmed.length <= 3 && !/切|煮|蒸|炒|锅|汁|洗|拌|料|盐|油|火|焯|煎|炖|盛|腌|打散|装盘/.test(trimmed)) {
     return true
   }
 
@@ -1361,7 +1332,7 @@ function isLikelyNoisyTranscriptLine(line: string): boolean {
     return true
   }
 
-  if (/(哈){4,}|(啊){4,}|(呵){4,}|(.)\1{5,}/.test(trimmed)) {
+  if (/哈{4,}|啊{4,}|呵{4,}|(.)\1{5,}/u.test(trimmed)) {
     return true
   }
 
@@ -1443,11 +1414,7 @@ function cleanAsrTranscriptSegments(segments: TimedTextSegment[]): TimedTextSegm
     .slice(0, 2000)
 }
 
-async function fetchVideoTranscript(
-  url: string,
-  sourceType: FetchableSource['sourceType'],
-  renderedExtraction?: RenderedVideoExtraction | null,
-): Promise<{
+type VideoTranscriptResult = {
   transcript: string
   transcriptSegments: TimedTextSegment[]
   timelineChapters: TimelineChapter[]
@@ -1457,144 +1424,72 @@ async function fetchVideoTranscript(
   metadataTitle?: string
   metadataDescription?: string
   metadataContent?: string
-}> {
+  durationSeconds?: number
+}
+
+async function fetchVideoTranscript(
+  url: string,
+  sourceType: FetchableSource['sourceType'],
+  renderedExtraction?: RenderedVideoExtraction | null,
+): Promise<VideoTranscriptResult> {
   if (sourceType !== 'video') {
+    return { transcript: '', transcriptSegments: [], timelineChapters: [], extractionNotes: [] }
+  }
+
+  const platform = await fetchPlatformVideoTranscript(url, renderedExtraction)
+  if (!externalTranscriptWebhookUrl || platform.transcriptSegments.length > 0) return platform
+
+  try {
+    const response = await fetch(externalTranscriptWebhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(180_000),
+      body: JSON.stringify({
+        url,
+        sourceType,
+        mediaUrl: renderedExtraction?.mediaUrl || platform.mediaUrl,
+        title: platform.metadataTitle || renderedExtraction?.title,
+        description: platform.metadataDescription || renderedExtraction?.description,
+        content: platform.metadataContent || renderedExtraction?.content,
+      }),
+    })
+    if (!response.ok) return platform
+
+    const payload = (await response.json()) as {
+      transcript?: string
+      segments?: Array<Partial<TimedTextSegment> & { start?: number; end?: number }>
+      language?: string
+      notes?: string[]
+      title?: string
+      description?: string
+      content?: string
+    }
+    const segments = cleanAsrTranscriptSegments((Array.isArray(payload.segments) ? payload.segments : []).map((segment) => ({
+      startSeconds: segment.startSeconds ?? segment.start ?? 0,
+      endSeconds: segment.endSeconds ?? segment.end ?? 0,
+      text: segment.text ?? '',
+    })))
+    const transcript = typeof payload.transcript === 'string' ? payload.transcript.trim().slice(0, 16000) : ''
     return {
-      transcript: '',
-      transcriptSegments: [],
-      timelineChapters: [],
-      extractionNotes: [],
+      ...platform,
+      transcript: segments.length > 0 ? transcript : platform.transcript || transcript,
+      transcriptSegments: segments,
+      transcriptLanguage: payload.language ?? platform.transcriptLanguage,
+      metadataTitle: platform.metadataTitle || payload.title,
+      metadataDescription: platform.metadataDescription || payload.description,
+      metadataContent: platform.metadataContent || payload.content?.slice(0, 12000),
+      extractionNotes: [...platform.extractionNotes, ...(Array.isArray(payload.notes) ? payload.notes : [])],
     }
+  } catch {
+    return platform
   }
+}
 
+async function fetchPlatformVideoTranscript(
+  url: string,
+  renderedExtraction?: RenderedVideoExtraction | null,
+): Promise<VideoTranscriptResult> {
   const provider = detectVideoProvider(url)
-
-  if (externalTranscriptWebhookUrl) {
-    try {
-      const response = await fetch(externalTranscriptWebhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          url,
-          sourceType,
-          mediaUrl: renderedExtraction?.mediaUrl,
-          title: renderedExtraction?.title,
-          description: renderedExtraction?.description,
-          content: renderedExtraction?.content,
-        }),
-      })
-
-      if (response.ok) {
-        const payload = (await response.json()) as {
-          transcript?: string
-          segments?: Array<{
-            startSeconds?: number
-            endSeconds?: number
-            start?: number
-            end?: number
-            text?: string
-          }>
-          language?: string
-          notes?: string[]
-          title?: string
-          description?: string
-          content?: string
-        }
-
-        if (typeof payload.transcript === 'string' && payload.transcript.trim()) {
-          const transcriptSegments = cleanAsrTranscriptSegments(
-            Array.isArray(payload.segments)
-              ? payload.segments.map((segment) => ({
-                  startSeconds:
-                    typeof segment.startSeconds === 'number'
-                      ? segment.startSeconds
-                      : typeof segment.start === 'number'
-                        ? segment.start
-                        : 0,
-                  endSeconds:
-                    typeof segment.endSeconds === 'number'
-                      ? segment.endSeconds
-                      : typeof segment.end === 'number'
-                        ? segment.end
-                        : 0,
-                  text: typeof segment.text === 'string' ? segment.text : '',
-                }))
-              : [],
-          )
-          let mediaUrl = renderedExtraction?.mediaUrl
-          let timelineChapters: TimelineChapter[] = []
-
-          if (!mediaUrl || timelineChapters.length === 0) {
-            const ytDlp = await getYtDlpWrap()
-            if (ytDlp) {
-              try {
-                const info = await executeYtDlpJson(ytDlp, [
-                  url,
-                  '--skip-download',
-                  '--no-warnings',
-                  '--simulate',
-                  '--dump-single-json',
-                  '--user-agent',
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125 Safari/537.36',
-                  '--referer',
-                  provider === 'bilibili' ? 'https://www.bilibili.com/' : url,
-                  '--add-header',
-                  'Accept-Language:zh-CN,zh;q=0.9,en;q=0.8',
-                ])
-                mediaUrl = mediaUrl || pickYtDlpMediaUrl(info)
-                timelineChapters = (info.chapters ?? [])
-                  .map((chapter) => ({
-                    title: chapter.title?.trim() ?? '',
-                    startSeconds:
-                      typeof chapter.start_time === 'number' && Number.isFinite(chapter.start_time)
-                        ? Math.max(0, chapter.start_time)
-                        : -1,
-                    endSeconds:
-                      typeof chapter.end_time === 'number' && Number.isFinite(chapter.end_time)
-                        ? Math.max(0, chapter.end_time)
-                        : undefined,
-                  }))
-                  .filter((chapter) => chapter.title && chapter.startSeconds >= 0)
-              } catch {
-                // Keep the ASR result even if media metadata enrichment fails.
-              }
-            }
-          }
-
-          return {
-            transcript: payload.transcript.trim().slice(0, 16000),
-            transcriptSegments,
-            timelineChapters,
-            transcriptLanguage: payload.language,
-            mediaUrl,
-            extractionNotes:
-              Array.isArray(payload.notes) && payload.notes.length > 0
-                ? [
-                    ...payload.notes,
-                    transcriptSegments.length > 0 ? 'ASR 片段已保留起止时间，可用于可靠步骤片段定位。' : '',
-                    mediaUrl ? '已补充可供手机端播放的真实视频地址。' : '',
-                  ].filter(Boolean)
-                : [
-                    '已通过外部转写服务获取视频字幕或 ASR 文本。',
-                    transcriptSegments.length > 0 ? '外部转写服务返回了时间戳片段。' : '',
-                    mediaUrl ? '已补充可供手机端播放的真实视频地址。' : '',
-                  ].filter(Boolean),
-            metadataTitle: payload.title,
-            metadataDescription: payload.description,
-            metadataContent:
-              typeof payload.content === 'string' && payload.content.trim()
-                ? payload.content.trim().slice(0, 12000)
-                : undefined,
-          }
-        }
-      }
-    } catch {
-      // Ignore webhook failures and continue with built-in strategies.
-    }
-  }
-
   const ytDlp = await getYtDlpWrap()
   if (ytDlp) {
     try {
@@ -1630,17 +1525,19 @@ async function fetchVideoTranscript(
 
       for (const candidate of subtitleCandidates) {
         const parsedSubtitle = await fetchSubtitleTrackText(candidate.track)
-        transcript = cleanTranscriptText(parsedSubtitle.text)
+        const candidateText = cleanTranscriptText(parsedSubtitle.text)
         transcriptSegments = cleanTranscriptSegments(parsedSubtitle.segments)
-        if (transcript || transcriptSegments.length > 0) {
+        if (transcriptSegments.length > 0) {
+          transcript = candidateText || parsedSubtitle.text
           transcriptLanguage = candidate.language
           break
         }
+        if (!transcript) transcript = candidateText
       }
 
-      if (!transcript && transcriptSegments.length === 0) {
+      if (transcriptSegments.length === 0) {
         const downloadedSubtitle = await fetchSubtitleFilesWithYtDlp(ytDlp, url)
-        transcript = downloadedSubtitle.text
+        transcript = downloadedSubtitle.text || transcript
         transcriptSegments = downloadedSubtitle.segments
         transcriptLanguage = downloadedSubtitle.language
       }
@@ -1695,6 +1592,7 @@ async function fetchVideoTranscript(
               timelineChapters.length > 0 ? '已提取视频章节，可尝试用于步骤定位。' : '',
               mediaUrl ? '已提取可供手机端播放的真实视频地址。' : '',
             ].filter(Boolean),
+        durationSeconds: Number.isFinite(info.duration) ? info.duration : undefined,
         metadataTitle: info.title ?? info.fulltitle,
         metadataDescription: info.description?.slice(0, 500),
         metadataContent,
@@ -1729,54 +1627,25 @@ async function fetchVideoTranscript(
         }
       }
 
-      const transcriptRows = await fetchTranscript(url, { lang: 'zh-Hans' }).catch(async () =>
-        fetchTranscript(url, { lang: 'zh-CN' }).catch(async () =>
-          fetchTranscript(url, { lang: 'en' }),
-        ),
+      let parsedSegments: TimedTextSegment[] = []
+      const fetchCaptions: typeof fetch = async (input, init) => {
+        const response = await fetch(input, init)
+        if (response.ok && response.url && new URL(response.url).pathname.endsWith('/timedtext')) {
+          parsedSegments = parseXmlLikeSubtitles(await response.clone().text()).segments
+        }
+        return response
+      }
+      const getRows = (lang: string) => fetchTranscript(url, { lang, fetch: fetchCaptions })
+      const transcriptRows = await getRows('zh-Hans').catch(() =>
+        getRows('zh-CN').catch(() => getRows('en')),
       )
-
       const transcript = transcriptRows
         .map((row) => row.text.trim())
         .filter(Boolean)
         .join(' ')
         .replace(/\s+/g, ' ')
         .slice(0, 16000)
-      const transcriptSegments = cleanTranscriptSegments(
-        transcriptRows.map((row, index, rows) => {
-          const rawStart =
-            typeof row.offset === 'number' && Number.isFinite(row.offset)
-              ? row.offset
-              : typeof row.start === 'number' && Number.isFinite(row.start)
-                ? row.start
-                : null
-          const startSeconds =
-            rawStart !== null ? (rawStart > 1000 ? rawStart / 1000 : rawStart) : index * 4
-          const rawDuration =
-            typeof row.duration === 'number' && Number.isFinite(row.duration) ? row.duration : null
-          const durationSeconds =
-            rawDuration !== null ? (rawDuration > 1000 ? rawDuration / 1000 : rawDuration) : null
-          const nextRawStart =
-            typeof rows[index + 1]?.offset === 'number' && Number.isFinite(rows[index + 1]?.offset)
-              ? rows[index + 1]?.offset
-              : typeof rows[index + 1]?.start === 'number' && Number.isFinite(rows[index + 1]?.start)
-                ? rows[index + 1]?.start
-                : null
-          const nextStart =
-            typeof nextRawStart === 'number'
-              ? nextRawStart > 1000
-                ? nextRawStart / 1000
-                : nextRawStart
-              : null
-
-          return {
-            startSeconds,
-            endSeconds:
-              startSeconds +
-              Math.max(0.8, durationSeconds ?? Math.min(8, Math.max(2, (nextStart ?? startSeconds + 4) - startSeconds))),
-            text: row.text,
-          }
-        }),
-      )
+      const transcriptSegments = cleanTranscriptSegments(parsedSegments)
 
       return {
         transcript,
@@ -1900,6 +1769,7 @@ async function fetchSourceFromUrl(url: string): Promise<FetchableSource> {
       transcript: transcriptResult.transcript,
       transcriptSegments: transcriptResult.transcriptSegments,
       timelineChapters: transcriptResult.timelineChapters,
+      durationSeconds: transcriptResult.durationSeconds,
       transcriptLanguage: transcriptResult.transcriptLanguage,
       extractionNotes: [
         ...providerMetadata.notes,
@@ -1937,6 +1807,7 @@ async function fetchSourceFromUrl(url: string): Promise<FetchableSource> {
           transcript: transcriptResult.transcript,
           transcriptSegments: transcriptResult.transcriptSegments,
           timelineChapters: transcriptResult.timelineChapters,
+          durationSeconds: transcriptResult.durationSeconds,
           transcriptLanguage: transcriptResult.transcriptLanguage,
           extractionNotes: [
             error instanceof Error
@@ -2353,340 +2224,23 @@ function buildSourceStepVideo(
   }
 }
 
-function normalizeMatchText(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\u4e00-\u9fa5]/gu, '')
-    .trim()
-}
-
-function extractMatchTokens(value: string): Set<string> {
-  const normalized = normalizeMatchText(value)
-  const tokens = new Set<string>()
-  const phraseMatches = value.match(/[\u4e00-\u9fa5]{2,8}/g) ?? []
-  const stopWords = new Set([
-    '这个',
-    '然后',
-    '一下',
-    '我们',
-    '可以',
-    '开始',
-    '步骤',
-    '视频',
-    '原始',
-    '攻略',
-    '链接',
-    '状态',
-    '继续',
-    '注意',
-  ])
-
-  for (const phrase of phraseMatches) {
-    if (!stopWords.has(phrase) && phrase.length >= 2) {
-      tokens.add(phrase)
-    }
-  }
-
-  for (let index = 0; index < normalized.length - 1; index += 1) {
-    const token = normalized.slice(index, index + 2)
-    if (/[\u4e00-\u9fa5]{2}/.test(token) && !stopWords.has(token)) {
-      tokens.add(token)
-    }
-  }
-
-  return tokens
-}
-
-function overlapScore(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 || right.size === 0) {
-    return 0
-  }
-
-  let intersection = 0
-  for (const token of left) {
-    if (right.has(token)) {
-      intersection += 1
-    }
-  }
-
-  return intersection / Math.sqrt(left.size * right.size)
-}
-
-function getStepMatchText(step: Step): string {
-  return [
-    step.title,
-    step.instruction,
-    step.detail,
-    step.sensoryCue,
-    step.voiceover,
-    ...step.demoFrames,
-  ]
-    .filter(Boolean)
-    .join('。')
-}
-
-function findBestTranscriptSegmentForStep(
-  step: Step,
-  segments: TimedTextSegment[],
-  cursorSeconds: number,
-): { startSeconds: number; endSeconds: number; score: number } | null {
-  const stepTokens = extractMatchTokens(getStepMatchText(step))
-  if (stepTokens.size === 0 || segments.length === 0) {
-    return null
-  }
-
-  let best: { startSeconds: number; endSeconds: number; score: number } | null = null
-  const startIndex = segments.findIndex(
-    (segment) => segment.endSeconds >= Math.max(0, cursorSeconds - 3),
-  )
-  const safeStartIndex = startIndex === -1 ? 0 : startIndex
-
-  for (let index = safeStartIndex; index < segments.length; index += 1) {
-    const first = segments[index]
-    if (!first || first.startSeconds < cursorSeconds - 8) {
-      continue
-    }
-
-    let text = ''
-    for (let endIndex = index; endIndex < Math.min(segments.length, index + 14); endIndex += 1) {
-      const last = segments[endIndex]
-      if (!last) {
-        continue
-      }
-
-      const duration = last.endSeconds - first.startSeconds
-      if (duration > 120) {
-        break
-      }
-
-      text = `${text} ${last.text}`.trim()
-      if (duration < 5) {
-        continue
-      }
-
-      const windowTokens = extractMatchTokens(text)
-      const score = overlapScore(stepTokens, windowTokens)
-      const actionBonus =
-        /(洗|切|焯|煮|炖|炒|炸|蒸|拌|腌|翻炒|收汁|装盘|调味|下锅|焯水|爆香|煎)/.test(
-          text,
-        ) && /(洗|切|焯|煮|炖|炒|炸|蒸|拌|腌|翻炒|收汁|装盘|调味|下锅|焯水|爆香|煎)/.test(
-          getStepMatchText(step),
-        )
-          ? 0.06
-          : 0
-      const adjustedScore = score + actionBonus
-
-      if (!best || adjustedScore > best.score) {
-        best = {
-          startSeconds: Math.max(0, first.startSeconds - 1),
-          endSeconds: last.endSeconds + 1.5,
-          score: adjustedScore,
-        }
-      }
-    }
-  }
-
-  return best && best.score >= 0.34 ? best : null
-}
-
-function findBestChapterSegmentForStep(
-  step: Step,
-  chapters: TimelineChapter[],
-  cursorSeconds: number,
-): { startSeconds: number; endSeconds: number; score: number } | null {
-  const stepTokens = extractMatchTokens(getStepMatchText(step))
-  if (stepTokens.size === 0 || chapters.length === 0) {
-    return null
-  }
-
-  const candidates = chapters
-    .map((chapter, index) => {
-      const nextChapter = chapters[index + 1]
-      const inferredEnd = chapter.endSeconds ?? nextChapter?.startSeconds
-      if (!inferredEnd || inferredEnd <= chapter.startSeconds || chapter.startSeconds < cursorSeconds - 8) {
-        return null
-      }
-
-      return {
-        startSeconds: chapter.startSeconds,
-        endSeconds: inferredEnd,
-        score: overlapScore(stepTokens, extractMatchTokens(chapter.title)),
-      }
-    })
-    .filter(
-      (
-        item,
-      ): item is {
-        startSeconds: number
-        endSeconds: number
-        score: number
-      } => item !== null,
-    )
-    .sort((left, right) => right.score - left.score)
-
-  const best = candidates[0]
-  return best && best.score >= 0.42 ? best : null
-}
-
-function findEvidenceSegmentForStep(
-  step: Step,
-  evidence: RecipeEvidence | undefined,
-  stepIndex: number,
-  cursorSeconds: number,
-): { startSeconds: number; endSeconds: number; score: number } | null {
-  const timeline = evidence?.timeline ?? []
-  if (timeline.length === 0) {
-    return null
-  }
-
-  const direct = timeline[stepIndex]
-  if (
-    direct &&
-    typeof direct.startSeconds === 'number' &&
-    typeof direct.endSeconds === 'number' &&
-    direct.endSeconds > direct.startSeconds &&
-    direct.startSeconds >= cursorSeconds - 8
-  ) {
-    return {
-      startSeconds: direct.startSeconds,
-      endSeconds: direct.endSeconds,
-      score: 1,
-    }
-  }
-
-  const stepTokens = extractMatchTokens(getStepMatchText(step))
-  const candidates = timeline
-    .map((item) => {
-      if (
-        typeof item.startSeconds !== 'number' ||
-        typeof item.endSeconds !== 'number' ||
-        item.endSeconds <= item.startSeconds ||
-        item.startSeconds < cursorSeconds - 8
-      ) {
-        return null
-      }
-
-      return {
-        startSeconds: item.startSeconds,
-        endSeconds: item.endSeconds,
-        score: overlapScore(
-          stepTokens,
-          extractMatchTokens([item.title, item.action, item.detail, item.sensoryCue].join('。')),
-        ),
-      }
-    })
-    .filter(
-      (
-        item,
-      ): item is {
-        startSeconds: number
-        endSeconds: number
-        score: number
-      } => item !== null,
-    )
-    .sort((left, right) => right.score - left.score)
-
-  const best = candidates[0]
-  return best && best.score >= 0.38 ? best : null
-}
-
-function getSequentialTranscriptWindow(
-  segments: TimedTextSegment[],
-  stepIndex: number,
-  stepCount: number,
-): { startSeconds: number; endSeconds: number; score: number } | null {
-  if (segments.length === 0 || stepCount <= 0) {
-    return null
-  }
-
-  const cleanedSegments = segments.filter(
-    (segment) => segment.endSeconds > segment.startSeconds && segment.text.trim(),
-  )
-  if (cleanedSegments.length === 0) {
-    return null
-  }
-
-  const startIndex = Math.floor((stepIndex / stepCount) * cleanedSegments.length)
-  const endIndexExclusive = Math.max(
-    startIndex + 1,
-    Math.floor(((stepIndex + 1) / stepCount) * cleanedSegments.length),
-  )
-  const windowSegments = cleanedSegments.slice(startIndex, endIndexExclusive)
-  const first = windowSegments[0]
-  const last = windowSegments[windowSegments.length - 1]
-  if (!first || !last) {
-    return null
-  }
-
-  return {
-    startSeconds: Math.max(0, first.startSeconds - 1),
-    endSeconds: last.endSeconds + 1.5,
-    score: 0.25,
-  }
-}
-
 function applyReliableVideoTimeline(
   recipe: Recipe,
   source: FetchableSource,
   evidence?: RecipeEvidence,
 ): Recipe {
-  if (source.sourceType !== 'video') {
-    return recipe
-  }
+  if (source.sourceType !== 'video') return recipe
 
-  let cursorSeconds = 0
-  const steps = recipe.steps.map((step, stepIndex) => {
-    const existingStart = step.video?.startSeconds
-    const existingEnd = step.video?.endSeconds
-    if (
-      typeof existingStart === 'number' &&
-      typeof existingEnd === 'number' &&
-      Number.isFinite(existingStart) &&
-      Number.isFinite(existingEnd) &&
-      existingEnd > existingStart
-    ) {
-      cursorSeconds = existingEnd
-      return step
-    }
-
-    const evidenceMatch = findEvidenceSegmentForStep(step, evidence, stepIndex, cursorSeconds)
-    const transcriptMatch = !evidenceMatch
-      ? findBestTranscriptSegmentForStep(step, source.transcriptSegments, cursorSeconds)
-      : null
-    const chapterMatch = !evidenceMatch && !transcriptMatch
-      ? findBestChapterSegmentForStep(step, source.timelineChapters, cursorSeconds)
-      : null
-    const sequentialTranscriptMatch = !evidenceMatch && !transcriptMatch && !chapterMatch
-      ? getSequentialTranscriptWindow(source.transcriptSegments, stepIndex, recipe.steps.length)
-      : null
-    const match = evidenceMatch ?? transcriptMatch ?? chapterMatch ?? sequentialTranscriptMatch
-
-    if (!match) {
-      return step
-    }
-
-    cursorSeconds = match.endSeconds
-    const captionSuffix = sequentialTranscriptMatch === match ? ' · 已按字幕顺序匹配时间轴' : ' · 已匹配可靠时间轴'
-    return {
-      ...step,
-      video: buildSourceStepVideo(
-        source,
-        `${step.video?.caption ?? '原始攻略链接'}${captionSuffix}`,
-        {
-          startSeconds: Math.round(match.startSeconds * 10) / 10,
-          endSeconds: Math.round(match.endSeconds * 10) / 10,
-        },
-      ),
-    }
-  })
-
+  const ranges = matchVideoTimeline(recipe.steps, source, evidence?.timeline)
   return {
     ...recipe,
-    steps,
-    riskNote:
-      steps.some((step) => step.video?.startSeconds !== undefined)
-        ? `${recipe.riskNote} 已根据字幕/章节为部分步骤匹配可靠视频片段，未匹配步骤仍播放完整视频。`
-        : recipe.riskNote,
+    steps: recipe.steps.map((step, index) => ({
+      ...step,
+      video: {
+        ...buildSourceStepVideo(source, step.video?.caption, ranges[index]),
+        posterUrl: step.video?.posterUrl,
+      },
+    })),
   }
 }
 
@@ -3260,11 +2814,33 @@ export async function importRecipeFromUrl(url: string): Promise<{
   source: FetchableSource
   generationMode?: LlmProvider | 'fallback-draft'
 }> {
+  const source = await fetchSourceFromUrl(url)
   if (!isLlmConfigured()) {
-    throw new Error('当前未配置大模型密钥，暂时无法从链接生成菜谱。')
+    if (source.sourceType !== 'video') throw new Error('文章生成菜谱需要配置大模型密钥。')
+    const clips = timedDraftClips(source)
+    if (clips.length < 2) {
+      throw new Error('未找到足够的带时间戳的做菜步骤。请换用有字幕或清晰讲解的视频，或配置大模型后重试。')
+    }
+    const recipe = buildFallbackRecipeDraft(source)
+    recipe.subtitle = '视频时间轴草稿'
+    recipe.highlight = '根据原视频的章节、字幕或语音转写整理。食材和用时请对照原视频核实。'
+    recipe.description = recipe.highlight
+    recipe.ingredients = recipe.ingredients.map(({ name }) => ({ name, amount: '按原视频确认' }))
+    recipe.steps = clips.map((clip, index): Step => ({
+      title: clip.text.slice(0, 18),
+      instruction: clip.text,
+      detail: '请对照本段画面确认做法和用时。计时器可以自行调整。',
+      durationMinutes: 1,
+      sensoryCue: '对照原视频中的食材状态。',
+      checkpoints: ['确认当前操作和原视频一致'],
+      commonMistakes: ['把剪辑后的片段长度当成实际烹饪用时'],
+      demoFrames: [`第 ${index + 1} 步`, clip.text.slice(0, 24), '核对食材状态'],
+      voiceover: clip.text,
+      video: buildSourceStepVideo(source, '原视频时间轴', clip),
+    }))
+    return { recipe, source, generationMode: 'fallback-draft' }
   }
 
-  const source = await fetchSourceFromUrl(url)
   let evidence: RecipeEvidence | null = null
   let sourceWithNotes = source
 

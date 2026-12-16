@@ -680,8 +680,7 @@ function App() {
               selectedRecipe={app.selectedRecipe}
               currentStep={app.currentStep}
               currentStepIndex={app.currentStepIndex}
-              timerLeft={app.timerLeft}
-              isTimerRunning={app.isTimerRunning}
+              timer={app.timer}
               voiceEnabled={app.voiceEnabled}
               voiceStatus={app.voiceStatus}
               lastVoiceCommand={app.lastVoiceCommand}
@@ -697,12 +696,8 @@ function App() {
                 app.disableVoice()
               }}
               onJumpToStep={app.jumpToStep}
-              onToggleTimer={() => app.setIsTimerRunning((previous) => !previous)}
-              onResetTimer={() => {
-                app.setTimerLeft(app.currentStep.durationMinutes * 60)
-                app.setIsTimerRunning(false)
-              }}
               onToggleVoice={() => {
+                app.timer.prepareAudio()
                 void app.toggleVoice()
               }}
               onPromptClick={(question) => {

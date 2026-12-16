@@ -1,10 +1,12 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -213,7 +215,7 @@ def download_audio_track(url: str, workdir: Path) -> Path:
 
     target_path = workdir / f"media.{extension}"
     request = urllib.request.Request(stream_url, headers=headers)
-    with urllib.request.urlopen(request) as response, open(target_path, "wb") as file:
+    with urllib.request.urlopen(request, timeout=25) as response, open(target_path, "wb") as file:
         shutil.copyfileobj(response, file)
 
     if not target_path.exists():
@@ -231,7 +233,7 @@ def download_direct_media(media_url: str, workdir: Path, referer: str = "") -> P
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         },
     )
-    with urllib.request.urlopen(request) as response, open(target_path, "wb") as file:
+    with urllib.request.urlopen(request, timeout=25) as response, open(target_path, "wb") as file:
         shutil.copyfileobj(response, file)
     return target_path
 
@@ -363,6 +365,21 @@ def contains_cjk(text: str) -> bool:
     return any("\u4e00" <= char <= "\u9fff" for char in text)
 
 
+def extract_source_audio(request: TranscribeRequest, workdir: Path, notes: list[str]) -> Path:
+    source_url = request.url.strip()
+    if request.mediaUrl and request.mediaUrl.strip():
+        try:
+            media_path = download_direct_media(request.mediaUrl.strip(), workdir, source_url)
+            audio_path = extract_audio_for_whisper(media_path, workdir)
+        except (OSError, RuntimeError):
+            notes.append("视频直链不可用或没有音轨，已尝试提取原视频的音频。")
+        else:
+            notes.append("已通过视频直链提取音频。")
+            return audio_path
+
+    return extract_audio_for_whisper(download_audio_track(source_url, workdir), workdir)
+
+
 def is_low_quality_transcript(
     transcript: str,
     language: str | None = None,
@@ -372,33 +389,28 @@ def is_low_quality_transcript(
     if not cleaned:
         return True
 
-    tokens = [token for token in cleaned.replace("，", " ").replace("。", " ").split() if token]
-    if len(cleaned) < 24 or len(tokens) <= 3:
+    tokens = re.findall(r"[^\W\d_]+", cleaned.casefold())
+    han = [char for char in cleaned if "\u4e00" <= char <= "\u9fff"]
+    if len(han) < 4 and len(tokens) < 3:
         return True
 
-    unique_ratio = len(set(tokens)) / max(len(tokens), 1)
-    repeated_short_tokens = sum(1 for token in tokens if len(token) <= 2)
-
-    if unique_ratio < 0.3:
+    if len(han) >= 4 and len(set(han)) < 3:
+        return True
+    if not han and tokens and len(set(tokens)) / len(tokens) < 0.3:
         return True
 
-    if repeated_short_tokens / max(len(tokens), 1) > 0.75:
+    invalid_chars = sum(
+        char == "\ufffd" or (unicodedata.category(char) in {"Cc", "Cs", "Co", "Cn"} and not char.isspace())
+        for char in cleaned
+    )
+    if invalid_chars / len(cleaned) > 0.15:
         return True
 
-    suspicious_chars = sum(1 for char in cleaned if ord(char) > 127 and char not in "，。！？：；、“”‘’（）()[]【】%#@&+-/ ")
-    if suspicious_chars / max(len(cleaned), 1) > 0.4:
-        return True
-
-    ascii_like_chars = sum(1 for char in cleaned if ord(char) < 128)
-    if ascii_like_chars / max(len(cleaned), 1) > 0.7 and contains_cjk(fallback_hint):
-        return True
-
-    digit_chars = sum(1 for char in cleaned if char.isdigit())
-    if digit_chars / max(len(cleaned), 1) > 0.2 and contains_cjk(fallback_hint):
-        return True
-
-    if language and language.lower() not in {"zh", "zh-cn", "zh-tw", "zh-hans", "zh-hant"} and contains_cjk(fallback_hint):
-        return True
+    if contains_cjk(fallback_hint):
+        if sum(char.isdigit() for char in cleaned) / len(cleaned) > 0.2:
+            return True
+        if not han and language and not language.lower().startswith("zh"):
+            return True
 
     return False
 
@@ -427,12 +439,7 @@ def transcribe(request: TranscribeRequest):
     notes = ["已通过本地 Whisper 服务抓取视频音频并进行 ASR 转写。"]
 
     try:
-        media_path = (
-            download_direct_media(request.mediaUrl.strip(), temp_root, request.url.strip())
-            if request.mediaUrl and request.mediaUrl.strip()
-            else download_audio_track(request.url.strip(), temp_root)
-        )
-        audio_path = extract_audio_for_whisper(media_path, temp_root)
+        audio_path = extract_source_audio(request, temp_root, notes)
         transcript, language, segments = transcribe_audio_file(audio_path)
         fallback_text = build_transcript_fallback_text(request)
         if not transcript or is_low_quality_transcript(transcript, language, fallback_text):
@@ -448,8 +455,6 @@ def transcribe(request: TranscribeRequest):
         notes.append("已优先使用音频 ASR，而不是只依赖平台字幕。")
         if segments:
             notes.append("Whisper 返回了带起止时间的 ASR 片段，可用于可靠步骤片段定位。")
-        if request.mediaUrl and request.mediaUrl.strip():
-            notes.append("已使用浏览器渲染得到的视频直链作为转写输入。")
         return TranscribeResponse(
             transcript=transcript[:16000],
             segments=segments[:2000],

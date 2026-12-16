@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 server-dist
+.runtime/
 android/.gradle
 android/app/build
 android/build
