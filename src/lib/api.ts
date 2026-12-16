@@ -225,15 +225,36 @@ export async function askAssistant(
   recipeId: string,
   stepIndex: number,
   question: string,
+  onDelta: (delta: string) => void,
+  signal: AbortSignal,
 ): Promise<string> {
-  const payload = await requestJson<{ answer: string }>('/api/assistant/reply', {
+  const token = getAuthSession()?.token
+  const response = await fetch(buildApiUrl('/api/assistant/reply'), {
     method: 'POST',
-    body: JSON.stringify({ recipeId, stepIndex, question }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: JSON.stringify({ recipeId, stepIndex, question, stream: true }),
+    signal,
   })
-
-  return payload.answer
+  if (!response.ok || !response.body) throw new Error('AI 教练暂时无法回复。')
+  if (response.headers.get('content-type')?.includes('application/json')) {
+    const { answer } = await response.json()
+    onDelta(answer)
+    return answer
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let answer = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    const delta = decoder.decode(value, { stream: !done })
+    answer += delta
+    if (delta) onDelta(delta)
+    if (done) return answer
+  }
 }
-
 export async function interpretVoiceTranscript(
   transcript: string,
 ): Promise<VoiceInterpretation> {

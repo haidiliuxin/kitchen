@@ -24,7 +24,8 @@ function buildSystemPrompt(): string {
     '只根据提供的菜谱和当前步骤上下文回答，不要假装看到了图片或视频。',
     '如果用户的问题超出上下文，就明确说明你是基于当前菜谱做推断。',
     '优先给出火候、状态判断、常见错误、补救方式和食品安全提醒。',
-    '语气温和、简洁，尽量控制在 120 个中文词以内。',
+    '像站在灶台旁陪朋友做饭一样，先说现在该做什么，再用颜色、声音或质地告诉对方怎么判断。',
+    '回复会直接朗读。第一句尽量在二十字内，用句号收尾。用两到四句自然短句，一般不超过百字。数字带清楚单位。不要标题、列表、表情、客套开场或固定口头禅。不要声称已经操作计时器或切换步骤。',
   ].join('')
 }
 
@@ -60,7 +61,7 @@ function getFallbackAnswer(context: AssistantContext): string {
   )
 }
 
-export async function getKitchenCoachReply(context: AssistantContext): Promise<{
+export async function getKitchenCoachReply(context: AssistantContext, onDelta?: (text: string) => void, signal?: AbortSignal): Promise<{
   answer: string
   mode: LlmProvider | 'fallback'
 }> {
@@ -75,6 +76,8 @@ export async function getKitchenCoachReply(context: AssistantContext): Promise<{
 
   try {
     const answer = await callChatCompletion({
+      onDelta,
+      signal,
       temperature: 0.3,
       maxTokens: 400,
       messages: [
@@ -93,11 +96,12 @@ export async function getKitchenCoachReply(context: AssistantContext): Promise<{
       answer,
       mode: getLlmRuntimeInfo().provider,
     }
-  } catch (error) {
-    console.error('LLM request failed, falling back to local assistant:', error)
+  } catch {
+    console.warn('LLM request failed, using local assistant')
     return {
       answer: fallbackAnswer,
       mode: 'fallback',
     }
   }
 }
+

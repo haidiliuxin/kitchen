@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatTimer, speak } from './shared.js'
+import { formatTimer, speak, stopSpeaking, voiceKey } from './shared.js'
 import type { Recipe, Step } from '../../types.js'
 import type { ChatMessage, VoiceStatus } from './shared.js'
 import { buildMediaProxyUrl } from '../../lib/api.js'
@@ -203,6 +203,14 @@ export function CookScreen({
   onFinishCooking,
 }: CookScreenProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [voice, setVoice] = useState(() => localStorage.getItem(voiceKey) || '')
+  const [playback, setPlayback] = useState('')
+  useEffect(() => {
+    const update = (event: Event) => setPlayback((event as CustomEvent<string>).detail)
+    window.addEventListener('kitchen-playback', update)
+    return () => window.removeEventListener('kitchen-playback', update)
+  }, [])
+
   const [offlineFrameIndex, setOfflineFrameIndex] = useState(0)
   const mediaUrl = currentStep.video?.url ?? ''
   const stepVideoSegment = getStepVideoSegment(selectedRecipe, currentStepIndex)
@@ -487,6 +495,24 @@ export function CookScreen({
         <section className="coach-note coach-note-accent">
           <span className="section-kicker">实时提醒</span>
           <h3>AI 厨房教练</h3>
+          <p>在线音色会将朗读文字发送至微软进行语音合成。系统音色不使用此服务。</p>
+          <label className="search-field">
+            <span>教练音色</span>
+            <select value={voice} onChange={event => {
+              void stopSpeaking()
+              setVoice(event.target.value)
+              localStorage.setItem(voiceKey, event.target.value)
+            }}>
+              <option value="">系统默认</option>
+              <option value="Xiaoxiao">晓晓 · 温柔女声</option>
+              <option value="Xiaoyi">晓伊 · 活泼女声</option>
+              <option value="Yunxi">云希 · 青年男声</option>
+            </select>
+          </label>
+          <button className="prompt-chip" type="button" onClick={() => void speak('先把火调小一点，别着急翻面。等边缘微微泛黄，就可以翻啦。')}>试听音色</button>
+          {playback === 'fallback' && <p role="status">在线音色不可用，正在用系统音色朗读。</p>}
+          {(playback === 'playing' || playback === 'fallback') && <button type="button" className="prompt-chip" onClick={() => void stopSpeaking()}>停止朗读</button>}
+          {playback === 'error' && <p role="alert">朗读失败，请检查系统的中文语音合成服务和语音包。</p>}
           <p>{liveCoachNote}</p>
         </section>
 
@@ -502,11 +528,13 @@ export function CookScreen({
               aria-pressed={voiceEnabled}
             >
               <span className="voice-toggle-dot" aria-hidden="true" />
-              <span>{voiceEnabled ? '持续监听中' : '开启监听'}</span>
+              <span>{voiceStatus === 'loading' ? '加载中，点击取消' : voiceEnabled ? '持续监听中' : '开启监听'}</span>
             </button>
           </div>
           <p>
-            {voiceStatus === 'unsupported'
+            {voiceStatus === 'loading'
+              ? '正在加载中文离线语音模型，首次开启需要几秒钟。'
+              : voiceStatus === 'unsupported'
               ? '当前浏览器不支持语音识别，仍然可以通过按钮操作。'
               : voiceEnabled
                 ? `持续监听中：可以说“${wakeWords.join('”或“')}，下一步”，也可以直接问做菜问题。`
@@ -548,6 +576,9 @@ export function CookScreen({
               >
                 <span>{message.role === 'assistant' ? 'AI 教练' : '我'}</span>
                 <p>{message.text}</p>
+                {message.role === 'assistant' && (
+                  <button type="button" className="prompt-chip" onClick={() => void speak(message.text)}>朗读回复</button>
+                )}
               </article>
             ))}
             {isAssistantLoading && (

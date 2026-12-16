@@ -33,6 +33,8 @@ export type ChatCompletionOptions = {
   messages: ChatMessage[]
   temperature?: number
   maxTokens?: number
+  onDelta?: (delta: string) => void
+  signal?: AbortSignal
   jsonMode?: boolean
   timeoutMs?: number
 }
@@ -263,7 +265,7 @@ export async function callChatCompletion(options: ChatCompletionOptions): Promis
           'anthropic-version': process.env.MINIMAX_ANTHROPIC_VERSION ?? '2023-06-01',
         },
         body: JSON.stringify(buildAnthropicPayload(options, config.model)),
-        signal: controller.signal,
+        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
       })
 
       if (!response.ok) {
@@ -285,9 +287,11 @@ export async function callChatCompletion(options: ChatCompletionOptions): Promis
       model: config.model,
       temperature: options.temperature ?? 0.3,
       max_tokens: options.maxTokens ?? 800,
+      ...(config.provider === 'deepseek' && config.model === 'deepseek-flash' ? { thinking: { type: 'disabled' } } : {}),
       messages: options.messages,
     }
 
+    if (options.onDelta && config.provider === 'deepseek') body.stream = true
     if (options.jsonMode && config.supportsJsonMode) {
       body.response_format = { type: 'json_object' }
     }
@@ -318,12 +322,38 @@ export async function callChatCompletion(options: ChatCompletionOptions): Promis
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
     })
 
     if (!response.ok) {
       const raw = await response.text()
       throw new Error(`${config.provider} API ${response.status}: ${raw.slice(0, 400)}`)
+    }
+
+    if (body.stream && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+      let pending = ''
+      let answer = ''
+      let done = false
+      while (!done) {
+        const part = await reader.read()
+        const lines = (pending + (part.value ?? '')).split('\n')
+        pending = part.done ? '' : lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue
+          const data = line.slice(5).trim()
+          if (data === '[DONE]') { done = true; break }
+          if (!data) continue
+          const delta = JSON.parse(data).choices?.[0]?.delta?.content
+          if (typeof delta === 'string' && delta) {
+            answer += delta
+            options.onDelta?.(delta)
+          }
+        }
+        if (part.done) break
+      }
+      if (!done || !answer.trim()) throw new Error('回复流中断')
+      return answer
     }
 
     const payload = (await response.json()) as ChatResponse
@@ -338,3 +368,4 @@ export async function callChatCompletion(options: ChatCompletionOptions): Promis
     clearTimeout(timeout)
   }
 }
+

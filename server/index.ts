@@ -1,3 +1,4 @@
+import { EdgeTTS } from 'node-edge-tts'
 import 'dotenv/config'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
@@ -219,6 +220,35 @@ app.use((request, response, next) => {
 })
 
 app.use(express.json())
+
+const voices = new Set(['Xiaoxiao', 'Xiaoyi', 'Yunxi'])
+let synthesizing = 0
+app.post('/api/voice/speak', async (request, response) => {
+  const { text, voice } = request.body ?? {}
+  if (!voices.has(voice) || typeof text !== 'string' || !text.trim() || text.length > 600) {
+    response.sendStatus(400)
+    return
+  }
+  if (synthesizing >= 3) {
+    response.sendStatus(429)
+    return
+  }
+  synthesizing++
+  try {
+    const engine = new EdgeTTS({ voice: 'zh-CN-' + voice + 'Neural', lang: 'zh-CN', rate: '-4%', timeout: 9000 })
+    const chunks: Buffer[] = []
+    for await (const chunk of engine.streamAudio(text)) {
+      if (response.destroyed) return
+      if (Buffer.isBuffer(chunk)) chunks.push(chunk)
+    }
+    if (!chunks.length) throw new Error('Empty audio')
+    response.set('Cache-Control', 'no-store').type('audio/mpeg').send(Buffer.concat(chunks))
+  } catch {
+    response.sendStatus(502)
+  } finally {
+    synthesizing--
+  }
+})
 
 app.get('/api/health', (_request, response) => {
   response.json({
@@ -615,13 +645,24 @@ app.post('/api/assistant/reply', async (request, response) => {
     return
   }
 
+  const streaming = request.body.stream === true
+  const controller = new AbortController()
+  response.once('close', () => controller.abort())
+  if (streaming) response.type('text/plain').set('Cache-Control', 'no-store, no-transform')
   const result = await getKitchenCoachReply({
     recipe,
     step,
     stepIndex,
     question,
-  })
+  }, streaming ? delta => response.write(delta) : undefined, controller.signal)
 
+  if (response.destroyed) return
+  if (streaming) {
+    if (!response.headersSent) response.end(result.answer)
+    else if (result.mode === 'fallback') response.destroy()
+    else response.end()
+    return
+  }
   response.json(result)
 })
 

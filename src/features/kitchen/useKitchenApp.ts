@@ -1,3 +1,4 @@
+import { parseCommand } from './voiceCommand'
 import { Capacitor } from '@capacitor/core'
 import { SpeechRecognition } from '@capacitor-community/speech-recognition'
 import {
@@ -25,6 +26,9 @@ import {
 import type { CookingHistoryEntry, Difficulty, MissingIngredient, PrepPlan, Recipe } from '../../types.js'
 import {
   createMessage,
+  OfflineSpeech,
+  stopSpeaking,
+  createSpeechQueue,
   speak,
   type ChatMessage,
   type Screen,
@@ -32,6 +36,7 @@ import {
   type VoiceStatus,
 } from './shared.js'
 
+const offlineAndroid = Capacitor.getPlatform() === 'android'
 type SpeechRecognitionResultLike = {
   0: {
     transcript: string
@@ -345,7 +350,13 @@ export function useKitchenApp() {
     setIsTimerRunning(false)
   }
 
-  const submitAssistantQuestion = async (question: string) => {
+  const pendingReply = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    pendingReply.current?.abort()
+    void stopSpeaking()
+  }, [screen, currentStepIndex, selectedRecipe?.id, voiceEnabled])
+
+  const submitAssistantQuestion = async (question: string, readAloud = false) => {
     if (!selectedRecipe || !currentStep || !question.trim()) {
       return
     }
@@ -353,58 +364,92 @@ export function useKitchenApp() {
     const recipeId = selectedRecipe.id
     const stepIndex = currentStepIndex
     const safeQuestion = question.trim()
+    pendingReply.current?.abort()
+    const controller = new AbortController()
+    pendingReply.current = controller
+    const queue = readAloud ? createSpeechQueue() : null
+    if (!queue) void stopSpeaking()
 
     setMessages((previous) => [...previous, createMessage('user', safeQuestion)].slice(-10))
     setIsAssistantLoading(true)
 
     try {
-      const answer = await askAssistant(recipeId, stepIndex, safeQuestion)
-      setMessages((previous) => [...previous, createMessage('assistant', answer)].slice(-10))
+      const message = createMessage('assistant', '')
+      let text = ''
+      await askAssistant(recipeId, stepIndex, safeQuestion, delta => {
+        if (controller.signal.aborted) return
+        text += delta
+        const updated = { ...message, text }
+        setMessages(previous => [...previous.filter(item => item.id !== message.id), updated].slice(-10))
+        queue?.push(delta)
+      }, controller.signal)
     } catch (error) {
-      const fallback =
-        error instanceof Error ? error.message : 'AI 教练暂时没连上，请稍后再试。'
-      setMessages((previous) => [...previous, createMessage('assistant', fallback)].slice(-10))
+      if (controller.signal.aborted) return
+      const fallback = error instanceof Error ? error.message : 'AI 教练暂时没连上，请稍后再试。'
+      setMessages(previous => [...previous, createMessage('assistant', fallback)].slice(-10))
     } finally {
-      setIsAssistantLoading(false)
+      void queue?.end()
+      if (pendingReply.current === controller) setIsAssistantLoading(false)
     }
   }
-
   const handleVoiceCommand = useEffectEvent((transcript: string): boolean => {
-    const normalized = transcript.replace(/\s+/g, '')
-    const minuteMatch = transcript.match(/(\d+)/)
-
-    if (normalized.includes('下一步') || normalized.includes('继续')) {
-      jumpToStep(currentStepIndex + 1)
-      return true
-    }
-
-    if (normalized.includes('上一步') || normalized.includes('返回')) {
-      jumpToStep(currentStepIndex - 1)
-      return true
-    }
-
-    if (normalized.includes('重复') || normalized.includes('再说一遍') || normalized.includes('朗读')) {
-      if (currentStep) {
-        void speak(`${currentStep.title}。${currentStep.voiceover}`)
+    const command = parseCommand(transcript, wakeWords)
+    if (!command || !selectedRecipe || !currentStep) return false
+    setLastVoiceCommand(transcript)
+    switch (command.kind) {
+      case 'scroll': {
+        const root = document.scrollingElement ?? document.documentElement
+        const limit = Math.max(0, root.scrollHeight - window.innerHeight)
+        const distance = Math.max(100, window.innerHeight - 160)
+        const top = Math.max(0, Math.min(limit, window.scrollY + command.direction * distance))
+        if (Math.abs(top - window.scrollY) < 2) {
+          setNotice(command.direction > 0 ? '已经到底了。切换做菜步骤请说“下一步”。' : '已经到顶部了。')
+        } else {
+          setNotice(null)
+          window.scrollTo({ top, behavior: 'smooth' })
+        }
+        break
       }
-      return true
+      case 'page': {
+        const page = document.querySelectorAll('.cook-page-section')[command.index]
+        if (page) {
+          setNotice(null)
+          page.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        } else setNotice('没有这个页面，请说“第一页”“第二页”或“第三页”。')
+        break
+      }
+      case 'next':
+      case 'back':
+      case 'step': {
+        const index = command.kind === 'step' ? command.index : currentStepIndex + (command.kind === 'next' ? 1 : -1)
+        if (!selectedRecipe.steps[index]) setNotice('没有这个步骤，请检查步骤编号。')
+        else if (index !== currentStepIndex) jumpToStep(index)
+        break
+      }
+      case 'read':
+        void speak(currentStep.title + '。' + currentStep.voiceover)
+        break
+      case 'pause':
+        setIsTimerRunning(false)
+        break
+      case 'resume':
+        if (timerLeft > 0) setIsTimerRunning(true)
+        else setNotice('没有剩余时间，请重新设置计时。')
+        break
+      case 'start':
+      case 'timer': {
+        const seconds = command.kind === 'timer' ? command.seconds : currentStep.durationMinutes * 60
+        if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 86400) {
+          setNotice('请指定 1 秒至 24 小时之间的计时时长。')
+          break
+        }
+        setTimerLeft(seconds)
+        setIsTimerRunning(true)
+        break
+      }
     }
-
-    if (normalized.includes('暂停计时')) {
-      setIsTimerRunning(false)
-      return true
-    }
-
-    if (normalized.includes('计时') && currentStep) {
-      const nextMinutes = minuteMatch ? Number(minuteMatch[1]) : currentStep.durationMinutes
-      setTimerLeft(nextMinutes * 60)
-      setIsTimerRunning(true)
-      return true
-    }
-
-    return false
+    return true
   })
-
   const looksLikeKitchenQuestion = (transcript: string): boolean => {
     const normalized = transcript.replace(/\s+/g, '')
     return /(怎么|为什么|多久|多少|什么程度|怎么办|可以不|能不能|要不要|火候|熟了|糊了|咸了|淡了|太干|太稀|下一步|上一步|重复|朗读|计时)/.test(normalized)
@@ -415,6 +460,8 @@ export function useKitchenApp() {
     if (!safeTranscript) {
       return
     }
+
+    if (handleVoiceCommand(safeTranscript)) return
 
     let interpretedTranscript = safeTranscript
 
@@ -440,13 +487,10 @@ export function useKitchenApp() {
 
     setLastVoiceCommand(interpretedTranscript)
 
-    const handled = handleVoiceCommand(interpretedTranscript)
-    if (handled) {
-      return
-    }
+    if (interpretedTranscript !== safeTranscript && handleVoiceCommand(interpretedTranscript)) return
 
     setAssistantInput(interpretedTranscript)
-    void submitAssistantQuestion(interpretedTranscript)
+    void submitAssistantQuestion(interpretedTranscript, true)
   })
 
   useEffect(() => {
@@ -492,10 +536,10 @@ export function useKitchenApp() {
       recognition.stop()
       recognitionRef.current = null
     }
-  }, [handleSpokenInput, recognitionMode, recognitionSupported, screen, voiceEnabled])
+  }, [recognitionMode, recognitionSupported, screen, voiceEnabled])
 
   useEffect(() => {
-    if (recognitionMode !== 'native') {
+    if (offlineAndroid || recognitionMode !== 'native') {
       return
     }
 
@@ -514,7 +558,7 @@ export function useKitchenApp() {
   }, [recognitionMode, screen])
 
   useEffect(() => {
-    if (recognitionMode !== 'native') {
+    if (offlineAndroid || recognitionMode !== 'native') {
       return
     }
 
@@ -532,7 +576,7 @@ export function useKitchenApp() {
   }, [recognitionMode])
 
   useEffect(() => {
-    if (!recognitionSupported || recognitionMode !== 'native') {
+    if (offlineAndroid || !recognitionSupported || recognitionMode !== 'native') {
       return
     }
 
@@ -600,9 +644,11 @@ export function useKitchenApp() {
           partialResults: true,
           popup: false,
         })
+        if (disposed) return
         setIsNativeVoiceListening(true)
         setNotice(null)
       } catch (error) {
+        if (disposed) return
         nativeRecognitionActiveRef.current = false
         setIsNativeVoiceListening(false)
 
@@ -628,8 +674,10 @@ export function useKitchenApp() {
     }
 
     const setupContinuousNativeRecognition = async () => {
-      await SpeechRecognition.stop().catch(() => undefined)
+      // Android 插件的 stop() 成功时不回调，不能等待它再启动监听。
+      void SpeechRecognition.stop().catch(() => undefined)
       await SpeechRecognition.removeAllListeners().catch(() => undefined)
+      if (disposed) return
       await SpeechRecognition.addListener('partialResults', (data) => {
         handleNativeMatches(data.matches)
       })
@@ -657,9 +705,66 @@ export function useKitchenApp() {
       void SpeechRecognition.stop().catch(() => undefined)
       void SpeechRecognition.removeAllListeners().catch(() => undefined)
     }
-  }, [handleSpokenInput, recognitionMode, recognitionSupported, screen, voiceEnabled])
+  }, [recognitionMode, recognitionSupported, screen, voiceEnabled])
 
+  useEffect(() => {
+    if (!offlineAndroid || !voiceEnabled) return
+    if (screen !== 'cook') {
+      setVoiceEnabled(false)
+      return
+    }
+    let disposed = false
+    const fail = (message: string) => {
+      if (disposed) return
+      setNotice(message)
+      setVoiceEnabled(false)
+    }
+    const listeners = [
+      OfflineSpeech.addListener('transcript', ({ text }) => {
+        if (disposed) return
+        setLastVoiceCommand(text)
+        void handleSpokenInput(text)
+      }),
+      OfflineSpeech.addListener('failure', ({ message }) => fail(message)),
+    ]
+    setNotice(null)
+    void Promise.all(listeners).then(async () => {
+      if (disposed) return
+      await OfflineSpeech.start()
+      if (disposed) return
+      setIsNativeVoiceListening(true)
+      setNotice(null)
+    }).catch(error => fail(error instanceof Error ? error.message : String(error)))
+
+    return () => {
+      disposed = true
+      setIsNativeVoiceListening(false)
+      void OfflineSpeech.stop().catch(() => undefined)
+      for (const listener of listeners) {
+        void listener.then(handle => handle.remove()).catch(() => undefined)
+      }
+    }
+  }, [screen, voiceEnabled])
   const toggleVoice = async () => {
+    if (offlineAndroid) {
+      if (voiceEnabled) {
+        setVoiceEnabled(false)
+        setNotice(null)
+        return
+      }
+      try {
+        let permission = await OfflineSpeech.checkPermissions()
+        if (permission.speechRecognition !== 'granted') permission = await OfflineSpeech.requestPermissions()
+        if (permission.speechRecognition !== 'granted') {
+          setNotice('请允许麦克风权限后再开启语音控制。')
+          return
+        }
+        setVoiceEnabled(true)
+      } catch {
+        setNotice('离线语音插件不可用，请检查安装包和麦克风权限。')
+      }
+      return
+    }
     if (voiceEnabled) {
       if (recognitionMode === 'native') {
         if (nativeRecognitionRestartTimerRef.current !== null) {
@@ -669,7 +774,7 @@ export function useKitchenApp() {
 
         nativeRecognitionActiveRef.current = false
         setIsNativeVoiceListening(false)
-        await SpeechRecognition.stop().catch(() => undefined)
+        void SpeechRecognition.stop().catch(() => undefined)
         await SpeechRecognition.removeAllListeners().catch(() => undefined)
       }
 
@@ -684,7 +789,11 @@ export function useKitchenApp() {
 
     if (recognitionMode === 'native') {
       try {
-        await SpeechRecognition.available().catch(() => ({ available: true }))
+        const { available } = await SpeechRecognition.available()
+        if (!available) {
+          setNotice('系统未提供可用的语音识别服务。请在系统设置中检查默认语音识别服务，或使用按钮操作。')
+          return
+        }
 
         const permissions = await SpeechRecognition.checkPermissions()
         const currentPermission = permissions.speechRecognition
@@ -696,8 +805,8 @@ export function useKitchenApp() {
             return
           }
         }
-      } catch {
-        setNotice('请求麦克风权限失败，请到系统设置里检查应用权限。')
+      } catch (error) {
+        setNotice('语音服务或权限检查失败：' + (error instanceof Error ? error.message : String(error)))
         return
       }
 
@@ -825,7 +934,9 @@ export function useKitchenApp() {
 
   const voiceStatus: VoiceStatus = !recognitionSupported
     ? 'unsupported'
-    : (voiceEnabled || isNativeVoiceListening) && screen === 'cook'
+    : offlineAndroid && voiceEnabled && !isNativeVoiceListening
+      ? 'loading'
+      : (voiceEnabled || isNativeVoiceListening) && screen === 'cook'
       ? 'listening'
       : 'idle'
 
