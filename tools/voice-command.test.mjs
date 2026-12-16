@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { parseCommand } from '../src/features/kitchen/voiceCommand.ts'
 
 for (const [text, expected] of [
+  ['小白教练，取消计时', {kind:'cancel'}],
+  ['小白教练，计时三分钟', {kind:'timer', seconds:180}],
   ['帮我翻到下一页', {kind:'scroll', direction:1}],
   ['小白教练，请帮我翻到上一页。', {kind:'scroll', direction:-1}],
   ['往下翻一页', {kind:'scroll', direction:1}],

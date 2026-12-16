@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatTimer, speak, stopSpeaking, voiceKey } from './shared.js'
-import type { Recipe, Step } from '../../types.js'
+import "./focusCook.css"
+import type { Recipe, Step, PrepPlan } from '../../types.js'
 import type { ChatMessage, VoiceStatus } from './shared.js'
 import { buildMediaProxyUrl } from '../../lib/api.js'
 
@@ -12,7 +13,14 @@ type CookScreenProps = {
   isTimerRunning: boolean
   voiceEnabled: boolean
   voiceStatus: VoiceStatus
-  lastVoiceCommand: string
+  coachOpen: boolean
+  menuOpen: boolean
+  onMenu: (open: boolean) => void
+  onOpenCoach: () => void
+  onCloseCoach: () => void
+  timerDuration: number
+  onStartTimer: (seconds: number) => void
+  prepPlan: PrepPlan | null
   wakeWords: string[]
   liveCoachNote: string
   messages: ChatMessage[]
@@ -184,7 +192,7 @@ export function CookScreen({
   isTimerRunning,
   voiceEnabled,
   voiceStatus,
-  lastVoiceCommand,
+  coachOpen, menuOpen, onMenu, onOpenCoach, onCloseCoach, timerDuration, onStartTimer, prepPlan,
   wakeWords,
   liveCoachNote,
   messages,
@@ -266,112 +274,68 @@ export function CookScreen({
     }
   }
 
+
+  const [demoStep, setDemoStep] = useState<Step | null>(null)
+  const photoRow = ['tomato-egg', 'pepper-potato', 'coke-wings', 'scallion-noodle'].indexOf(selectedRecipe.id)
+  const hasPhoto = photoRow >= 0 && currentStepIndex < 5 && playableStepMedia.kind === 'image'
+  const [expanded, setExpanded] = useState(false)
+  const [dock, setDock] = useState({ right: true, top: 27 })
+  const drag = useRef({ x: 0, y: 0, moved: false })
+  const [editing, setEditing] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const playing = playback === 'playing' || playback === 'fallback'
+  const last = messages.at(-1)
+  const question = messages.filter(m => m.role === 'user').at(-1)
+  const answer = last?.role === 'assistant' ? last.text : ''
+  const ingredients = prepPlan?.recipeId === selectedRecipe.id
+    ? prepPlan.ingredients.map(i => ({ name: i.name, amount: i.scaledAmount }))
+    : selectedRecipe.ingredients
+  const description = currentStep.title + currentStep.instruction
+  const used = ingredients.filter(i => description.includes(i.name) ||
+    (i.name === '食用油' && /下油|倒油|放油|加油|热油|少油/.test(description)) ||
+    (i.name === '鸡翅中' && description.includes('鸡翅')) ||
+    (i.name === '小葱' && /葱花|葱段/.test(description)) ||
+    (i.name === '鲜面条' && /煮面|面条|把面/.test(description)))
+  const dismiss = () => {
+    if (coachOpen) onCloseCoach()
+    else onMenu(false)
+  }
+  const visible = menuOpen || coachOpen
+  useEffect(() => {
+    if (visible) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [visible])
+  useEffect(() => {
+    setDemoStep(null)
+    window.scrollTo(0, 0)
+  }, [currentStepIndex])
+  useEffect(() => {
+    if (!timerDuration) setExpanded(false)
+  }, [timerDuration])
+  useEffect(() => {
+    if (!coachOpen || playing || isAssistantLoading || assistantInput || editing) return
+    const timeout = window.setTimeout(onCloseCoach, answer ? 8500 : 15000)
+    return () => window.clearTimeout(timeout)
+  }, [coachOpen, playing, isAssistantLoading, assistantInput, editing, answer, onCloseCoach])
   return (
-    <main className="cook-layout">
-      <header className="cook-header">
-        <button className="back-button ghost-button small-button" onClick={onBackToDiscover}>
-          <span className="back-button-icon" aria-hidden="true">
-            ←
-          </span>
-          <span>返回选菜</span>
-        </button>
-        <div className="cook-header-copy">
-          <span className="eyebrow">跟做模式</span>
-          <h2>{selectedRecipe.title}</h2>
-          <p>
-            第 {currentStepIndex + 1} / {selectedRecipe.steps.length} 步，专注做好眼前这一步。
-          </p>
-        </div>
-        <div className="progress-block">
-          <div className="progress-track progress-track-gradient">
-            <div
-              className="progress-value progress-value-animated"
-              style={{
-                width: `${((currentStepIndex + 1) / selectedRecipe.steps.length) * 100}%`,
-              }}
-            />
-          </div>
-          <span>{Math.round(((currentStepIndex + 1) / selectedRecipe.steps.length) * 100)}%</span>
-        </div>
+    <main className="focus-cook">
+      <header>
+        <button onClick={onBackToDiscover} aria-label="返回选菜">‹</button>
+        <strong>{selectedRecipe.title}</strong>
+        <button onClick={() => onMenu(true)} aria-label="步骤与设置">☷</button>
       </header>
-
-      <div className="cook-primary-column">
-        <section className="panel step-panel step-panel-active cook-page-section" data-page-kind="step">
-          <div className="page-module-heading">
-            <span className="section-kicker">页面 01</span>
-            <h3>步骤操作</h3>
-          </div>
-
-          <div className="step-panel-head">
-            <div>
-              <span className="section-kicker">当前步骤</span>
-              <h1 className="step-title">{currentStep.title}</h1>
-            </div>
-            <button
-              className="ghost-button"
-              onClick={() => {
-                void speak(`第 ${currentStepIndex + 1} 步，${currentStep.title}。${currentStep.voiceover}`)
-              }}
-            >
-              朗读这一步
-            </button>
-          </div>
-
-          <p className="step-lead">{currentStep.instruction}</p>
-          <p className="step-detail">{currentStep.detail}</p>
-
-          <div className="timer-card">
-            <div>
-              <span className="section-kicker">步骤计时器</span>
-              <h3>{formatTimer(timerLeft)}</h3>
-              <p>默认按照当前步骤建议时长计时，也可以通过语音说“计时 3 分钟”。</p>
-            </div>
-            <div className="timer-actions">
-              <button className="primary-button" onClick={onToggleTimer}>
-                {isTimerRunning ? '暂停计时' : '开始计时'}
-              </button>
-              <button className="ghost-button" onClick={onResetTimer}>
-                重置为建议时长
-              </button>
-            </div>
-          </div>
-
-          <div className="step-nav">
-            <button
-              className="ghost-button"
-              disabled={currentStepIndex === 0}
-              onClick={() => onJumpToStep(currentStepIndex - 1)}
-            >
-              上一步
-            </button>
-            {currentStepIndex < selectedRecipe.steps.length - 1 ? (
-              <button className="primary-button" onClick={() => onJumpToStep(currentStepIndex + 1)}>
-                下一步
-              </button>
-            ) : (
-              <button className="primary-button" onClick={onFinishCooking} disabled={isFinishing}>
-                {isFinishing ? '正在保存完成记录...' : '我做完了'}
-              </button>
-            )}
-          </div>
-        </section>
-
-        <section className="panel cook-page-section cook-media-section" data-page-kind="media">
-          <div className="page-module-heading">
-            <span className="section-kicker">页面 02</span>
-            <h3>动作演示</h3>
-          </div>
-
-          {currentStep.video && (
-            <section className="step-video-card">
-              <div className="step-video-head">
-                <div>
-                  <span className="section-kicker">
-                    {playableStepMedia.kind === 'image' ? '本地离线演示' : '教学视频'}
-                  </span>
-                  <h3>{playableStepMedia.kind === 'external' ? '打开原视频对照跟做' : '边看边做'}</h3>
-                </div>
-              </div>
+      <div className="fc-progress" aria-hidden="true">
+        {selectedRecipe.steps.map((_, i) => <i key={i} className={i <= currentStepIndex ? 'done' : ''} />)}
+      </div>
+      <section className="cook-page-section fc-media">
+        {hasPhoto && <button className="fc-demo-button" onClick={() => setDemoStep(demoStep === currentStep ? null : currentStep)}>
+          {demoStep === currentStep ? '查看示意图' : '▷ 动作演示'}
+        </button>}
+        {hasPhoto && demoStep !== currentStep ? (
+          <div className="fc-photo" role="img" aria-label={currentStep.title + '示意图'}
+            style={{ backgroundPosition: currentStepIndex * 25 + '% ' + photoRow * 100 / 3 + '%' }}/>
+        ) : currentStep.video ? (
+          <>
               {playableStepMedia.kind === 'image' ? (
                 <img
                   className="step-video-player step-media-image"
@@ -435,196 +399,106 @@ export function CookScreen({
                   </div>
                 </div>
               )}
-              {playableStepMedia.kind !== 'image' && stepVideoSegment && (
-                <p className="step-video-segment">
-                  当前步骤片段：{formatTimer(stepVideoSegment.startSeconds)} - {formatTimer(stepVideoSegment.endSeconds)}
-                </p>
-              )}
-              {playableStepMedia.kind !== 'image' && !stepVideoSegment && (
-                <p className="step-video-segment">
-                  暂无可靠时间轴：先播放完整原视频，对照当前步骤看关键动作。
-                </p>
-              )}
-              <p className="step-video-caption">{currentStep.video.caption}</p>
-              {currentStep.video.creditUrl && (
-                <a className="video-credit-link" href={currentStep.video.creditUrl} target="_blank" rel="noreferrer">
-                  {currentStep.video.creditLabel ?? '打开原始链接'}
-                </a>
-              )}
-            </section>
-          )}
 
-          <div className="demo-board">
-            {currentStep.demoFrames.map((frame, index) => (
-              <article key={frame} className="demo-frame">
-                <span>{`动作 ${index + 1}`}</span>
-                <strong>{frame}</strong>
-              </article>
-            ))}
-          </div>
-
-          <div className="step-insight-grid">
-            <article className="info-card emphasis-card">
-              <span>观察重点</span>
-              <strong>{currentStep.sensoryCue}</strong>
-              <ul>
-                {currentStep.checkpoints.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            </article>
-
-            <article className="info-card">
-              <span>最容易翻车的地方</span>
-              <ul>
-                {currentStep.commonMistakes.map((mistake) => (
-                  <li key={mistake}>{mistake}</li>
-                ))}
-              </ul>
-            </article>
-          </div>
-        </section>
-      </div>
-
-      <aside className="panel coach-panel cook-page-section cook-support-section" data-page-kind="coach">
-        <div className="page-module-heading">
-          <span className="section-kicker">页面 03</span>
-          <h3>语音与教练</h3>
+          </>
+        ) : <div className="fc-demo">{currentStep.demoFrames[offlineFrameIndex]}</div>}
+      </section>
+      <section className="cook-page-section fc-step">
+        <b>第 {currentStepIndex + 1} 步 / 共 {selectedRecipe.steps.length} 步</b>
+        <div className="fc-row">
+          <h1>{currentStep.title}</h1>
+          <button aria-label={playing ? '停止朗读' : '朗读步骤'} onClick={() => playing ? void stopSpeaking() : void speak(currentStep.title + '。' + currentStep.voiceover)}>
+            {playing ? '■' : <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"><path d="M3 9h4l6-5v16l-6-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg>}
+          </button>
         </div>
-
-        <section className="coach-note coach-note-accent">
-          <span className="section-kicker">实时提醒</span>
-          <h3>AI 厨房教练</h3>
-          <p>在线音色会将朗读文字发送至微软进行语音合成。系统音色不使用此服务。</p>
-          <label className="search-field">
-            <span>教练音色</span>
-            <select value={voice} onChange={event => {
-              void stopSpeaking()
-              setVoice(event.target.value)
-              localStorage.setItem(voiceKey, event.target.value)
-            }}>
-              <option value="">系统默认</option>
-              <option value="Xiaoxiao">晓晓 · 温柔女声</option>
-              <option value="Xiaoyi">晓伊 · 活泼女声</option>
-              <option value="Yunxi">云希 · 青年男声</option>
-            </select>
-          </label>
-          <button className="prompt-chip" type="button" onClick={() => void speak('先把火调小一点，别着急翻面。等边缘微微泛黄，就可以翻啦。')}>试听音色</button>
-          {playback === 'fallback' && <p role="status">在线音色不可用，正在用系统音色朗读。</p>}
-          {(playback === 'playing' || playback === 'fallback') && <button type="button" className="prompt-chip" onClick={() => void stopSpeaking()}>停止朗读</button>}
-          {playback === 'error' && <p role="alert">朗读失败，请检查系统的中文语音合成服务和语音包。</p>}
-          <p>{liveCoachNote}</p>
-        </section>
-
-        <section className="voice-panel">
-          <div className="voice-header">
-            <div>
-              <span className="section-kicker">免手动操作</span>
-              <h3>语音控制</h3>
-            </div>
-            <button
-              className={`toggle-button voice-toggle ${voiceEnabled ? 'voice-toggle-active' : ''}`}
-              onClick={onToggleVoice}
-              aria-pressed={voiceEnabled}
-            >
-              <span className="voice-toggle-dot" aria-hidden="true" />
-              <span>{voiceStatus === 'loading' ? '加载中，点击取消' : voiceEnabled ? '持续监听中' : '开启监听'}</span>
-            </button>
-          </div>
-          <p>
-            {voiceStatus === 'loading'
-              ? '正在加载中文离线语音模型，首次开启需要几秒钟。'
-              : voiceStatus === 'unsupported'
-              ? '当前浏览器不支持语音识别，仍然可以通过按钮操作。'
-              : voiceEnabled
-                ? `持续监听中：可以说“${wakeWords.join('”或“')}，下一步”，也可以直接问做菜问题。`
-                : `开启后会持续监听，用语音切换步骤、朗读步骤和启动计时。当前唤醒词：${wakeWords.join(' / ')}。`}
-          </p>
-          {lastVoiceCommand && (
-            <div className="last-command">
-              <span>最近识别到</span>
-              <strong>{lastVoiceCommand}</strong>
-            </div>
-          )}
-        </section>
-
-        <section className="prompt-panel">
-          <span className="section-kicker">一键求助</span>
-          <h3>先问最常见的问题</h3>
-          <div className="prompt-grid">
-            {quickPrompts.map((prompt) => (
-              <button
-                key={prompt}
-                className="prompt-chip"
-                onClick={() => onPromptClick(prompt)}
-                disabled={isAssistantLoading}
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="chat-panel">
-          <div className="chat-log">
-            {messages.map((message) => (
-              <article
-                key={message.id}
-                className={`chat-bubble ${
-                  message.role === 'assistant' ? 'assistant-bubble' : 'user-bubble'
-                }`}
-              >
-                <span>{message.role === 'assistant' ? 'AI 教练' : '我'}</span>
-                <p>{message.text}</p>
-                {message.role === 'assistant' && (
-                  <button type="button" className="prompt-chip" onClick={() => void speak(message.text)}>朗读回复</button>
-                )}
-              </article>
-            ))}
-            {isAssistantLoading && (
-              <article className="chat-bubble assistant-bubble">
-                <span>AI 教练</span>
-                <p>正在结合当前菜谱和步骤状态生成回复...</p>
-              </article>
-            )}
-          </div>
-
-          <form
-            className="chat-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              onAssistantSubmit()
+        <p>{currentStep.instruction}</p>
+        <div className="fc-tip">{currentStep.sensoryCue || liveCoachNote}</div>
+        <h2>{used.length ? '本步用料' : '整道菜用料'}</h2>
+        <div className="fc-ingredients">
+          {(used.length ? used : ingredients).map((i,index) => <div key={index}><strong>{i.name}</strong><span>{i.amount}</span></div>)}
+        </div>
+        <details key={currentStepIndex}>
+          <summary>步骤详解与注意事项</summary>
+          <p>{currentStep.detail}</p>
+          {[...currentStep.checkpoints, ...currentStep.commonMistakes].map((line,i) => <p key={i}>· {line}</p>)}
+          {currentStep.video?.creditUrl && <a href={currentStep.video.creditUrl} target="_blank" rel="noreferrer">查看原视频</a>}
+        </details>
+      </section>
+      {timerDuration > 0 && <div className="fc-clock" style={{ top: dock.top + 'dvh', [dock.right ? 'right' : 'left']: 10 }}>
+        <div>
+          <button aria-label="计时器选项" aria-expanded={expanded}
+            onPointerDown={e => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              drag.current = { x: e.clientX, y: e.clientY, moved: false }
             }}
-          >
-            <textarea
-              value={assistantInput}
-              onChange={(event) => onAssistantInputChange(event.target.value)}
-              rows={3}
-              placeholder="例如：这一步做到什么程度算好？或者：太咸了怎么办？"
-            />
-            <button className="primary-button" type="submit" disabled={isAssistantLoading}>
-              {isAssistantLoading ? 'AI 正在思考...' : '问 AI 教练'}
+            onPointerMove={e => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+              if (Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) < 6) return
+              drag.current.moved = true
+              setDock({ right: e.clientX > window.innerWidth / 2, top: Math.max(8, Math.min(70, (e.clientY - 22) * 100 / window.innerHeight)) })
+            }}
+            onClick={e => { if (!drag.current.moved || !e.detail) setExpanded(!expanded) }}>◷ {formatTimer(timerLeft)}</button>
+          <button aria-label={isTimerRunning ? '暂停计时' : '继续计时'} onClick={onToggleTimer}>{isTimerRunning ? 'Ⅱ' : '▶'}</button>
+        </div>
+        {expanded && <div><button onClick={onResetTimer}>重置</button><button onClick={() => onStartTimer(0)}>取消</button></div>}
+      </div>}
+          <div className="fc-nav">
+            <button
+              className="ghost-button"
+              disabled={currentStepIndex === 0}
+              onClick={() => onJumpToStep(currentStepIndex - 1)}
+            >
+              上一步
             </button>
-          </form>
-        </section>
-
-        <section className="rescue-panel">
-          <span className="section-kicker">快捷补救</span>
-          <h3>常见翻车一键处理</h3>
-          <div className="prompt-grid">
-            {selectedRecipe.rescueTips.map((tip) => (
-              <button
-                key={tip.issue}
-                className="prompt-chip rescue-chip"
-                onClick={() => onPromptClick(tip.issue)}
-                disabled={isAssistantLoading}
-              >
-                {tip.issue}
+            {currentStepIndex < selectedRecipe.steps.length - 1 ? (
+              <button className="primary-button" onClick={() => onJumpToStep(currentStepIndex + 1)}>
+                下一步
               </button>
-            ))}
+            ) : (
+              <button className="primary-button" onClick={onFinishCooking} disabled={isFinishing}>
+                {isFinishing ? '正在保存完成记录...' : '我做完了'}
+              </button>
+            )}
+
           </div>
-        </section>
-      </aside>
+      <dialog ref={dialog} className="fc-sheet" aria-label={coachOpen ? '小白教练' : '步骤与设置'}
+        onCancel={e => { e.preventDefault(); dismiss() }}
+        onClick={e => { if (e.target === e.currentTarget) dismiss() }}>
+        <div>
+          <div className="fc-row"><h2>{coachOpen ? '小白教练' : '步骤与设置'}</h2><button aria-label="关闭" onClick={dismiss}>×</button></div>
+          {coachOpen ? <>
+            <div className="fc-answer" aria-live="polite">
+              <small>{question?.text}</small>
+              <p>{answer || (isAssistantLoading ? '正在想办法…' : voiceEnabled ? '我在，请说。' : '想问点什么？')}</p>
+            </div>
+            <div className="fc-wave" aria-hidden="true">{Array.from({length: 35}, (_,i) => <i key={i} style={{ animationDelay: (-i * .13) + 's' }}/>)}</div>
+            {answer && <button onClick={() => playing ? void stopSpeaking() : void speak(answer)}>{playing ? '停止朗读' : '重新朗读'}</button>}
+            {!question && <div className="fc-choices">{quickPrompts.slice(0,2).map(q => <button key={q} onClick={() => onPromptClick(q)}>{q}</button>)}</div>}
+            <form onSubmit={e => { e.preventDefault(); onAssistantSubmit() }}>
+              <input placeholder="输入做菜问题" value={assistantInput} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={e => onAssistantInputChange(e.target.value)}/>
+              <button disabled={!assistantInput.trim()} type="submit">发送</button>
+            </form>
+          </> : <>
+            <div className="fc-choices">
+              <button onClick={onToggleVoice} disabled={voiceStatus === 'unsupported'}>{voiceStatus === 'loading' ? '加载中…' : voiceEnabled ? '关闭麦克风' : '开启麦克风'}</button>
+              <button onClick={onOpenCoach}>问小白教练</button>
+              <button onClick={() => { if (timerDuration) setExpanded(true); else onStartTimer(Math.max(1,currentStep.durationMinutes) * 60); onMenu(false) }}>{timerDuration ? '管理计时' : '计时 ' + Math.max(1,currentStep.durationMinutes) + ' 分钟'}</button>
+            </div>
+            <small>开启麦克风后，说“{wakeWords.at(-1)}”唤醒，也可直接说“下一步”或“计时三分钟”。</small>
+            <div className="fc-row">
+              <select aria-label="教练音色" value={voice} onChange={e => { void stopSpeaking(); setVoice(e.target.value); localStorage.setItem(voiceKey,e.target.value) }}>
+                <option value="">系统默认</option><option value="Xiaoxiao">晓晓 · 温柔女声</option><option value="Xiaoyi">晓伊 · 活泼女声</option><option value="Yunxi">云希 · 青年男声</option>
+              </select>
+              <button onClick={() => playing ? void stopSpeaking() : void speak('先把火调小一点，别着急翻面。')}>{playing ? '停止' : '试听'}</button>
+            </div>
+            <small>在线音色会将朗读文字发给微软合成。</small>
+            <h2>步骤目录</h2>
+            {selectedRecipe.steps.map((step,i) => <button key={i} className="fc-link" aria-current={i === currentStepIndex} onClick={() => onJumpToStep(i)}>{i+1}　{step.title}</button>)}
+            {selectedRecipe.rescueTips.map(t => <details key={t.issue}><summary>{t.issue}</summary>{t.answer}</details>)}
+          </>}
+          {playback === 'error' && <p role="alert">朗读失败，请检查语音服务。</p>}
+        </div>
+      </dialog>
     </main>
   )
 }

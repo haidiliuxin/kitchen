@@ -20,6 +20,7 @@ export function parseCommand(input: string, wakeWords: string[] = []) {
   if (/^(下一步|下一部|下一个步骤|继续下一步|继续)$/.test(text)) return { kind: 'next' } as const
   if (/^(上一步|上一部|上一个步骤|返回上一步|返回|退一步)$/.test(text)) return { kind: 'back' } as const
   if (/^(重复|朗读|再读一遍|再说一遍|再讲一遍|重播|读一下)(当前步骤|这一步|本步骤|一遍)?$/.test(text)) return { kind: 'read' } as const
+  if (/^取消(计时器?|倒计时)$/.test(text)) return { kind: 'cancel' } as const
   if (/^(暂停|停止)(一下)?(计时器?|倒计时)?$/.test(text)) return { kind: 'pause' } as const
   if (/^(继续|恢复)(计时器?|倒计时)$/.test(text)) return { kind: 'resume' } as const
   if (/^(开始|启动)?(计时器?|倒计时)$/.test(text)) return { kind: 'start' } as const

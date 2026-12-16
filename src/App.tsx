@@ -145,7 +145,7 @@ function App() {
   const [isCreatingRecipe, setIsCreatingRecipe] = useState(false)
   const [recentSearches, setRecentSearches] = useState<string[]>([])
   const [returnToSearchAfterDetail, setReturnToSearchAfterDetail] = useState(false)
-  const [homeView, setHomeView] = useState<'default' | 'history' | 'detail' | 'topics' | 'filters'>('default')
+  const [homeView, setHomeView] = useState<'default' | 'history' | 'detail'>('default')
   const [homeEntryRequest, setHomeEntryRequest] = useState<{
     view: 'default' | 'history' | 'detail'
     recipeId?: string | null
@@ -352,6 +352,8 @@ function App() {
     }
 
     if (app.screen === 'cook') {
+      if (app.coachOpen) { app.closeCoach(); return true }
+      if (app.menuOpen) { app.setMenuOpen(false); return true }
       app.disableVoice()
       app.setScreen('discover')
       openHomeEntry('detail', app.selectedRecipe?.id ?? null)
@@ -684,7 +686,14 @@ function App() {
               isTimerRunning={app.isTimerRunning}
               voiceEnabled={app.voiceEnabled}
               voiceStatus={app.voiceStatus}
-              lastVoiceCommand={app.lastVoiceCommand}
+              coachOpen={app.coachOpen}
+              onOpenCoach={app.openCoach}
+              onCloseCoach={app.closeCoach}
+              menuOpen={app.menuOpen}
+              onMenu={app.setMenuOpen}
+              timerDuration={app.timerDuration}
+              onStartTimer={app.startTimer}
+              prepPlan={app.prepPlan}
               wakeWords={app.wakeWords}
               liveCoachNote={app.liveCoachNote}
               messages={app.messages}
@@ -699,14 +708,14 @@ function App() {
               onJumpToStep={app.jumpToStep}
               onToggleTimer={() => app.setIsTimerRunning((previous) => !previous)}
               onResetTimer={() => {
-                app.setTimerLeft(app.currentStep.durationMinutes * 60)
+                app.setTimerLeft(app.timerDuration)
                 app.setIsTimerRunning(false)
               }}
               onToggleVoice={() => {
                 void app.toggleVoice()
               }}
               onPromptClick={(question) => {
-                void app.submitAssistantQuestion(question)
+                void app.submitAssistantQuestion(question, true)
               }}
               onAssistantInputChange={app.setAssistantInput}
               onAssistantSubmit={() => {
@@ -715,7 +724,7 @@ function App() {
                   return
                 }
 
-                void app.submitAssistantQuestion(question)
+                void app.submitAssistantQuestion(question, true)
                 app.setAssistantInput('')
               }}
               onFinishCooking={() => {
