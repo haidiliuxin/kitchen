@@ -12,7 +12,7 @@
 ## 1. 出包前先确认的 4 件事
 
 1. 已安装 Android Studio，并完成 Android SDK 初始化。
-2. 已安装 JDK 17。
+2. 已安装 JDK 21，并设置 `JAVA_HOME`。
 3. 后端已经部署到一个手机可访问的地址。
 4. 这个地址最好是 `HTTPS`，正式发布时不要继续用本机 `localhost`。
 

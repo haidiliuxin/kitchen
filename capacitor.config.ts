@@ -3,7 +3,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 const config: CapacitorConfig = {
   appId: 'com.kitchenassistant.xiaobaixiachuu',
   appName: '小白下厨',
-  android: { includePlugins: ['@capacitor-community/text-to-speech', '@capacitor/app'] },
+  android: { includePlugins: ['@capacitor-community/text-to-speech', '@capacitor/app', '@capacitor/local-notifications'] },
   webDir: 'dist',
   server: {
     androidScheme: 'http',

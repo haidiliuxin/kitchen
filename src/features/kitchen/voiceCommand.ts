@@ -1,3 +1,4 @@
+import { timerCommand } from './timerCommand.ts'
 function numberOf(text: string): number {
   if (/^\d+$/.test(text)) return Number(text)
   const digits = '零一二三四五六七八九'
@@ -26,6 +27,8 @@ export function parseCommand(input: string, wakeWords: string[] = []) {
   if (/^(开始|启动)?(计时器?|倒计时)$/.test(text)) return { kind: 'start' } as const
   const step = text.match(/^第([\d一二两三四五六七八九十]+)[步部]$/)
   if (step) return { kind: 'step', index: numberOf(step[1]) - 1 } as const
+  const timed = timerCommand(text, 0)
+  if (typeof timed === 'number' || timed === 'invalid') return { kind: 'timer', seconds: timed === 'invalid' ? 0 : timed } as const
   const duration = text.match(/^(?:开始|设置|设定|启动)?(?:一个)?(倒计时|计时器?|定时)?(?:为)?(?:([\d一二两三四五六七八九十]+)分钟?)?(?:([\d一二两三四五六七八九十]+)秒钟?)?(倒计时|计时|定时|后提醒我)?$/)
   if (!duration || !(duration[1] || duration[4]) || !(duration[2] || duration[3])) return null
   const seconds = numberOf(duration[2] || '0') * 60 + numberOf(duration[3] || '0')

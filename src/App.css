@@ -2015,6 +2015,39 @@
   line-height: 1;
 }
 
+.timer-duration-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.timer-duration-form label {
+  display: grid;
+  gap: 3px;
+  font-size: 0.78rem;
+}
+
+.timer-duration-form input {
+  width: 4.3rem;
+  min-height: 42px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(122, 83, 52, 0.25);
+  background: #fff;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.timer-lock-screen {
+  flex-basis: 100%;
+}
+
+.timer-card:has(.timer-lock-screen) {
+  flex-wrap: wrap;
+}
+
 .timer-actions {
   justify-content: end;
 }

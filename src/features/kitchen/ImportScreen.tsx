@@ -249,7 +249,7 @@ export function ImportScreen({
 
               {previewRecipe ? (
                 <article className="status-card ds-card ds-card-state">
-                  <h3>已经生成完整菜谱</h3>
+                  <h3>{previewRecipe.subtitle.includes('草稿') ? '已生成菜谱草稿' : '已经生成完整菜谱'}</h3>
                   <p>这份导入结果已经落进菜谱库，现在可以直接进入 {previewRecipe.title} 的详情页继续跟做。</p>
                 </article>
               ) : (

@@ -682,8 +682,7 @@ function App() {
               selectedRecipe={app.selectedRecipe}
               currentStep={app.currentStep}
               currentStepIndex={app.currentStepIndex}
-              timerLeft={app.timerLeft}
-              isTimerRunning={app.isTimerRunning}
+              timer={app.timer}
               voiceEnabled={app.voiceEnabled}
               voiceStatus={app.voiceStatus}
               coachOpen={app.coachOpen}
@@ -691,8 +690,6 @@ function App() {
               onCloseCoach={app.closeCoach}
               menuOpen={app.menuOpen}
               onMenu={app.setMenuOpen}
-              timerDuration={app.timerDuration}
-              onStartTimer={app.startTimer}
               prepPlan={app.prepPlan}
               wakeWords={app.wakeWords}
               liveCoachNote={app.liveCoachNote}
@@ -706,12 +703,8 @@ function App() {
                 app.disableVoice()
               }}
               onJumpToStep={app.jumpToStep}
-              onToggleTimer={() => app.setIsTimerRunning((previous) => !previous)}
-              onResetTimer={() => {
-                app.setTimerLeft(app.timerDuration)
-                app.setIsTimerRunning(false)
-              }}
               onToggleVoice={() => {
+                app.timer.prepareAudio()
                 void app.toggleVoice()
               }}
               onPromptClick={(question) => {

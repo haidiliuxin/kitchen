@@ -1,3 +1,5 @@
+import { useCookingTimer } from './useCookingTimer.js'
+import { maxTimerSeconds } from './timerCommand.js'
 import { parseCommand } from './voiceCommand'
 import { Capacitor } from '@capacitor/core'
 import { SpeechRecognition } from '@capacitor-community/speech-recognition'
@@ -122,12 +124,8 @@ export function useKitchenApp() {
   const [assistantInput, setAssistantInput] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [history, setHistory] = useState<CookingHistoryEntry[]>(() => readLocalHistory())
-  const [timerLeft, setTimerLeft] = useState(0)
-  const [isTimerRunning, setIsTimerRunning] = useState(false)
   const [coachOpen, setCoachOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [timerRun, setTimerRun] = useState(0)
-  const [timerDuration, setTimerDuration] = useState(0)
   const [voiceEnabled, setVoiceEnabled] = useState(false)
   const [lastVoiceCommand, setLastVoiceCommand] = useState('')
   const [wakeWords] = useState(['小白下厨', '小白教练'])
@@ -323,40 +321,19 @@ export function useKitchenApp() {
     }
   }, [history])
 
-  const startTimer = (seconds: number) => {
-    setTimerRun(id => id + 1)
-    setTimerDuration(seconds)
-    setTimerLeft(seconds)
-    setIsTimerRunning(seconds > 0)
-  }
-
+  const timer = useCookingTimer(label => {
+    setNotice(label + '：计时结束，请检查锅里的状态。')
+    if (!document.hidden) {
+      navigator.vibrate?.([250, 120, 250])
+      void speak('时间到啦，看看锅里吧。')
+    }
+  })
   useEffect(() => {
     if (screen !== 'cook') {
       setMenuOpen(false)
       setCoachOpen(false)
-      setTimerDuration(0)
-      setIsTimerRunning(false)
     }
   }, [screen])
-
-  const remaining = useEffectEvent(() => timerLeft)
-  useEffect(() => {
-    if (!isTimerRunning || screen !== 'cook') return
-    const deadline = Date.now() + remaining() * 1000
-    const timer = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-      setTimerLeft(left)
-      if (!left) {
-        window.clearInterval(timer)
-        setIsTimerRunning(false)
-        setTimerDuration(0)
-        navigator.vibrate?.([250, 120, 250])
-        setNotice('计时结束，请检查锅里的状态。')
-        void speak('时间到啦，看看锅里吧。')
-      }
-    }, 250)
-    return () => window.clearInterval(timer)
-  }, [isTimerRunning, timerRun, screen])
 
   const jumpToStep = (nextIndex: number) => {
     if (!selectedRecipe) {
@@ -466,23 +443,25 @@ export function useKitchenApp() {
         void speak(currentStep.title + '。' + currentStep.voiceover)
         break
       case 'cancel':
-        startTimer(0)
+        timer.cancel()
         break
       case 'pause':
-        setIsTimerRunning(false)
+        timer.pause()
         break
       case 'resume':
-        if (timerDuration > 0 && timerLeft > 0) setIsTimerRunning(true)
+        if (timer.state === 'paused') timer.resume()
+        else if (timer.state === 'running') break
         else setNotice('没有剩余时间，请重新设置计时。')
         break
       case 'start':
       case 'timer': {
         const seconds = command.kind === 'timer' ? command.seconds : currentStep.durationMinutes * 60
-        if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 86400) {
-          setNotice('请指定 1 秒至 24 小时之间的计时时长。')
+        if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > maxTimerSeconds) {
+          setNotice('请指定 1 秒至 179 分 59 秒之间的计时时长。')
           break
         }
-        startTimer(seconds)
+        if (timer.state === 'running' || timer.state === 'paused') setNotice('已有计时，请先取消再重新设置。')
+        else timer.start(seconds, currentStep.title)
         break
       }
     }
@@ -869,8 +848,6 @@ export function useKitchenApp() {
     startTransition(() => {
       setScreen('cook')
       setCurrentStepIndex(0)
-      setTimerLeft(0)
-      setIsTimerRunning(false)
       setMessages([createMessage('assistant', getWelcomeMessage(selectedRecipe))])
       setAssistantInput('')
       setNotice(null)
@@ -905,8 +882,6 @@ export function useKitchenApp() {
       setSelectedRecipeId(recipeId)
       setScreen('cook')
       setCurrentStepIndex(safeIndex)
-      setTimerLeft(0)
-      setIsTimerRunning(false)
       setMessages([createMessage('assistant', getWelcomeMessage(recipe))])
       setAssistantInput('')
       setNotice(null)
@@ -976,9 +951,7 @@ export function useKitchenApp() {
     assistantInput,
     messages,
     history,
-    coachOpen, openCoach, closeCoach, menuOpen, setMenuOpen, timerDuration, startTimer,
-    timerLeft,
-    isTimerRunning,
+    coachOpen, openCoach, closeCoach, menuOpen, setMenuOpen, timer,
     voiceEnabled,
     lastVoiceCommand,
     wakeWords,
@@ -1003,8 +976,6 @@ export function useKitchenApp() {
     setDifficulty,
     setTimeLimit,
     setAssistantInput,
-    setIsTimerRunning,
-    setTimerLeft,
     setPrepServings,
     setVoiceEnabled,
     toggleVoice,
