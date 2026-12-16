@@ -1,3 +1,4 @@
+import { installCommunity } from './community.js'
 import { EdgeTTS } from 'node-edge-tts'
 import 'dotenv/config'
 import { existsSync } from 'node:fs'
@@ -48,14 +49,7 @@ function getRequestUser(request: express.Request): AuthUser | null {
 }
 
 function getRequestUserId(request: express.Request): string | null {
-  const user = getRequestUser(request)
-  if (user) {
-    return user.id
-  }
-
-  const headerValue = request.headers['x-kitchen-user-id']
-  const userId = Array.isArray(headerValue) ? headerValue[0] : headerValue
-  return typeof userId === 'string' && userId.trim() ? userId.trim().slice(0, 120) : null
+  return getRequestUser(request)?.id ?? null
 }
 
 function requireRequestUser(request: express.Request, response: express.Response): AuthUser | null {
@@ -263,7 +257,9 @@ app.get('/api/health', (_request, response) => {
   })
 })
 
-app.post('/api/auth/login', (request, response) => {
+installCommunity(app, db, getRequestUser)
+
+app.post('/api/auth/login', async (request, response) => {
   const identifier = request.body?.identifier
   const password = request.body?.password
 
@@ -278,7 +274,8 @@ app.post('/api/auth/login', (request, response) => {
   }
 
   try {
-    const result = registerOrLoginUser(db, identifier, password)
+    const mode = request.body.mode
+    const result = await registerOrLoginUser(db, identifier, password, mode === 'register' || mode === 'login' ? mode : 'legacy')
     response.status(result.isNewUser ? 201 : 200).json(result)
   } catch (error) {
     response.status(401).json({

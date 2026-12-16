@@ -332,7 +332,7 @@ export function getCookingHistory(db: DatabaseSync, userId?: string | null): Coo
       SELECT h.id, h.recipe_id, h.finished_at
       FROM cooking_history h
       JOIN recipes r ON r.id = h.recipe_id
-      WHERE (? IS NULL OR h.user_id IS NULL OR h.user_id = ?)
+      WHERE h.user_id IS ?
         AND (
           r.visibility IN ('official', 'public')
           OR (? IS NOT NULL AND r.owner_user_id = ?)
@@ -340,7 +340,6 @@ export function getCookingHistory(db: DatabaseSync, userId?: string | null): Coo
       ORDER BY finished_at DESC
     `)
     .all(
-      userId ?? null,
       userId ?? null,
       userId ?? null,
       userId ?? null,

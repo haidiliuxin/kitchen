@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { fetchRecipe } from '../../lib/api.js'
+import { fetchRecipe, importStorageKey } from '../../lib/api.js'
 import { useImportTask } from './useImportTask.js'
 import type { ImportedRecipeSummary, ImportSourceType, Recipe } from '../../types.js'
 
@@ -18,7 +18,7 @@ type ImportHistoryItem = {
   recipeId?: string
 }
 
-const IMPORT_HISTORY_STORAGE_KEY = 'kitchen-helper:import-history'
+const historyKey = () => importStorageKey().replace('pending-import:', 'import-history:')
 
 function readImportHistory(): ImportHistoryItem[] {
   if (typeof window === 'undefined') {
@@ -26,7 +26,7 @@ function readImportHistory(): ImportHistoryItem[] {
   }
 
   try {
-    const raw = window.localStorage.getItem(IMPORT_HISTORY_STORAGE_KEY)
+    const raw = window.localStorage.getItem(historyKey())
     if (!raw) {
       return []
     }
@@ -86,7 +86,7 @@ export function ImportScreen({
     }
 
     try {
-      window.localStorage.setItem(IMPORT_HISTORY_STORAGE_KEY, JSON.stringify(importHistory))
+      window.localStorage.setItem(historyKey(), JSON.stringify(importHistory))
     } catch {
       // Ignore storage write failures.
     }

@@ -2,8 +2,7 @@ import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './App.css'
-import { CommunityScreen } from './features/kitchen/CommunityScreen.js'
-import type { CommunityComment, CommunityPost } from './features/kitchen/CommunityScreen.js'
+import { ChefFeed } from './features/kitchen/ChefFeed.js'
 import { CookScreen } from './features/kitchen/CookScreen.js'
 import { FinishScreen } from './features/kitchen/FinishScreen.js'
 import { HomeScreen } from './features/kitchen/HomeScreen.js'
@@ -14,7 +13,7 @@ import type { ProfileView } from './features/kitchen/ProfileScreen.js'
 import { SearchHubScreen } from './features/kitchen/SearchHubScreen.js'
 import { useKitchenApp } from './features/kitchen/useKitchenApp.js'
 import {
-  loginOrRegister,
+  requestJson, fetchRecipes, fetchRecipe, loginOrRegister,
   logoutSession,
   createRecipeDraft,
   getConfiguredApiBaseUrl,
@@ -23,49 +22,16 @@ import {
   testApiServer,
   updateRecipeVisibility,
 } from './lib/api.js'
-import type { AuthSession } from './types.js'
+import type { AuthSession, AccountData, Recipe } from './types.js'
 
 type MainTab = 'home' | 'community' | 'profile'
 type AuthState = AuthSession
-type CommunityCommentsByPostId = Record<string, CommunityComment[]>
-
 const AUTH_STORAGE_KEY = 'kitchen-helper:auth'
-const FAVORITES_STORAGE_KEY = 'kitchen-helper:favorites'
-const LIKED_POSTS_STORAGE_KEY = 'kitchen-helper:liked-posts'
-const COMMUNITY_POSTS_STORAGE_KEY = 'kitchen-helper:community-posts'
-const COMMUNITY_COMMENTS_STORAGE_KEY = 'kitchen-helper:community-comments'
 
 const tabItems: Array<{ id: MainTab; label: string; icon: string }> = [
   { id: 'home', label: '首页', icon: '⌂' },
   { id: 'community', label: '交流', icon: '✦' },
   { id: 'profile', label: '我的', icon: '我' },
-]
-
-const initialCommunityPosts: CommunityPost[] = [
-  {
-    id: 'post-1',
-    author: '小满',
-    title: '番茄炒蛋别急着放盐',
-    content: '我试了几次，先把番茄炒软再调味，最后鸡蛋回锅会更嫩，颜色也更亮。',
-    likes: 128,
-    tags: ['家常菜', '新手友好'],
-  },
-  {
-    id: 'post-2',
-    author: '阿周',
-    title: '土豆丝切细一点真的很重要',
-    content: '切得太粗很容易变成炖土豆。泡一下水再下锅，口感会清爽很多。',
-    likes: 94,
-    tags: ['刀工', '口感'],
-  },
-  {
-    id: 'post-3',
-    author: 'Momo',
-    title: '做饭时我会先把调料排一列',
-    content: '特别适合忙起来会手乱的人，按顺序摆好之后出错率低很多。',
-    likes: 211,
-    tags: ['厨房习惯', '备菜'],
-  },
 ]
 
 function readLocalStorageValue<T>(key: string, fallback: T): T {
@@ -117,18 +83,11 @@ function App() {
   const [loginIdentifier, setLoginIdentifier] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [isHomeDetailOpen, setIsHomeDetailOpen] = useState(false)
-  const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>(() =>
-    readLocalStorageValue<CommunityPost[]>(COMMUNITY_POSTS_STORAGE_KEY, initialCommunityPosts),
-  )
-  const [communityCommentsByPostId, setCommunityCommentsByPostId] = useState<CommunityCommentsByPostId>(() =>
-    readLocalStorageValue<CommunityCommentsByPostId>(COMMUNITY_COMMENTS_STORAGE_KEY, {}),
-  )
-  const [likedPostIds, setLikedPostIds] = useState<string[]>(() =>
-    readLocalStorageValue<string[]>(LIKED_POSTS_STORAGE_KEY, []),
-  )
-  const [favoriteRecipeIds, setFavoriteRecipeIds] = useState<string[]>(() =>
-    readLocalStorageValue<string[]>(FAVORITES_STORAGE_KEY, []),
-  )
+  const [account,setAccount] = useState<AccountData>({profile:null,favorites:[]})
+  const [catalog,setCatalog] = useState<Recipe[]>([])
+  const [revision, setRevision] = useState(0)
+  const refreshAccount = () => setRevision(n=>n+1)
+  const favoriteRecipeIds = account.favorites
   const [lastCookingSession, setLastCookingSession] = useState<{ recipeId: string; stepIndex: number } | null>(null)
   const [communityDetailRequest, setCommunityDetailRequest] = useState<string | null>(null)
   const [isSearchScreenOpen, setIsSearchScreenOpen] = useState(false)
@@ -160,7 +119,6 @@ function App() {
 
   const isCookingFlow = app.screen === 'prep' || app.screen === 'cook' || app.screen === 'finish'
   const isLoggedIn = Boolean(authState)
-  const currentUserLabel = authState?.user?.displayName ?? '游客'
   const shouldShowBottomTabBar =
     !isSearchScreenOpen && !isImportScreenOpen && !(activeTab === 'home' && isHomeDetailOpen)
   const scrollPositionsRef = useRef<Record<string, number>>({})
@@ -232,52 +190,32 @@ function App() {
   }, [authState])
 
   useEffect(() => {
-    if (typeof window === 'undefined') {
-      return
+    const expired = () => {
+      localStorage.removeItem(AUTH_STORAGE_KEY)
+      window.location.reload()
     }
+    window.addEventListener('kitchen-session-expired', expired)
+    return () => window.removeEventListener('kitchen-session-expired', expired)
+  }, [])
 
-    try {
-      window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoriteRecipeIds))
-    } catch {
-      // Ignore storage write failures.
-    }
-  }, [favoriteRecipeIds])
+  useEffect(()=>{
+    if (!authState) return
+    let stopped=false
+    requestJson<AccountData>('/api/community/me').then(data=>{
+      if(stopped) return
+      if(!data.profile) window.dispatchEvent(new Event('kitchen-session-expired'))
+      else setAccount(data)
+    }).catch(()=>{if(!stopped) setServerConnectionStatus('账户同步失败，请检查服务器地址。')})
+    return ()=>{stopped=true}
+  },[authState,activeTab,revision,serverBaseUrl])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return
-    }
-
-    try {
-      window.localStorage.setItem(LIKED_POSTS_STORAGE_KEY, JSON.stringify(likedPostIds))
-    } catch {
-      // Ignore storage write failures.
-    }
-  }, [likedPostIds])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return
-    }
-
-    try {
-      window.localStorage.setItem(COMMUNITY_POSTS_STORAGE_KEY, JSON.stringify(communityPosts))
-    } catch {
-      // Ignore storage write failures.
-    }
-  }, [communityPosts])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return
-    }
-
-    try {
-      window.localStorage.setItem(COMMUNITY_COMMENTS_STORAGE_KEY, JSON.stringify(communityCommentsByPostId))
-    } catch {
-      // Ignore storage write failures.
-    }
-  }, [communityCommentsByPostId])
+  useEffect(()=>{
+    if(activeTab!=='profile')return
+    let stopped=false
+    fetchRecipes().then(data=>{if(!stopped)setCatalog(data)})
+      .catch(()=>{if(!stopped)setServerConnectionStatus('菜谱同步失败，请检查网络。')})
+    return ()=>{stopped=true}
+  },[activeTab,revision,authState,serverBaseUrl])
 
   useLayoutEffect(() => {
     const savedTop = scrollPositionsRef.current[currentViewKey] ?? 0
@@ -449,75 +387,41 @@ function App() {
     setRecentSearches((previous) => [normalized, ...previous.filter((item) => item !== normalized)].slice(0, 8))
   }
 
-  const handleToggleLikeCommunityPost = (postId: string) => {
-    const liked = likedPostIds.includes(postId)
-    setLikedPostIds((previous) =>
-      liked ? previous.filter((item) => item !== postId) : [...previous, postId],
-    )
-    setCommunityPosts((previous) =>
-      previous.map((post) =>
-        post.id === postId ? { ...post, likes: liked ? Math.max(0, post.likes - 1) : post.likes + 1 } : post,
-      ),
-    )
+  const openRecipe = async (id:string) => {
+    try {
+      const recipe=await fetchRecipe(id,AbortSignal.timeout(12000))
+      app.setImportedDetail(recipe)
+      app.setSelectedRecipeId(id)
+      app.setScreen('discover')
+      openHomeEntry('detail',id)
+    } catch {app.setNotice('无法打开菜谱，请检查网络或作品是否仍然公开。')}
   }
 
-  const handlePublishCommunityPost = (payload: { title: string; content: string; tags: string[] }) => {
-    setCommunityPosts((previous) => [
-      {
-        id: `post-${Date.now()}`,
-        author: '我',
-        title: payload.title,
-        content: payload.content,
-        likes: 0,
-        tags: payload.tags,
-        isMine: true,
-      },
-      ...previous,
-    ])
-  }
-
-  const handleAddCommunityComment = (payload: { postId: string; content: string }) => {
-    if (!isLoggedIn) {
-      return
-    }
-
-    setCommunityCommentsByPostId((previous) => ({
-      ...previous,
-      [payload.postId]: [
-        ...(previous[payload.postId] ?? []),
-        {
-          id: `comment-${Date.now()}`,
-          author: currentUserLabel,
-          content: payload.content,
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }))
-  }
-
-  const myCommunityPosts = communityPosts.filter((post) => post.isMine)
-  const myRecipes = app.recipesData.filter((recipe) => authState?.user.id && recipe.ownerUserId === authState.user.id)
-  const favoriteRecipes = app.recipesData.filter((recipe) => favoriteRecipeIds.includes(recipe.id))
+  const myRecipes = catalog.filter((recipe) => authState?.user.id && recipe.ownerUserId === authState.user.id)
+  const favoriteRecipes = catalog.filter((recipe) => favoriteRecipeIds.includes(recipe.id))
   const recentHistoryRecipes = app.history
     .map((entry) => ({
       entry,
-      recipe: app.recipesData.find((recipe) => recipe.id === entry.recipeId) ?? null,
+      recipe: catalog.find((recipe) => recipe.id === entry.recipeId) ?? null,
     }))
     .filter((item): item is { entry: (typeof app.history)[number]; recipe: (typeof app.recipesData)[number] } => Boolean(item.recipe))
     .filter((item, index, all) => all.findIndex((candidate) => candidate.entry.recipeId === item.entry.recipeId) === index)
     .slice(0, 6)
 
-  const toggleFavoriteRecipe = (recipeId: string) => {
-    setFavoriteRecipeIds((previous) =>
-      previous.includes(recipeId) ? previous.filter((item) => item !== recipeId) : [recipeId, ...previous],
-    )
+  const toggleFavoriteRecipe = async (id:string) => {
+    if(!authState){app.setNotice('登录后可以收藏菜谱。');return}
+    const enabled=!favoriteRecipeIds.includes(id)
+    try {
+      await requestJson('/api/community/action',{method:'POST',body:JSON.stringify({kind:'favorite',id,enabled})})
+      refreshAccount()
+    } catch {app.setNotice('收藏更新失败，请检查网络。')}
   }
 
   const clearRecentSearches = () => {
     setRecentSearches([])
   }
 
-  const handleLoginSubmit = async () => {
+  const handleLoginSubmit = async (mode:'login'|'register') => {
     const identifier = loginIdentifier.trim()
     const password = loginPassword.trim()
     if (!identifier || !password) {
@@ -525,7 +429,9 @@ function App() {
     }
 
     try {
-      const session = await loginOrRegister(identifier, password)
+      const session = await loginOrRegister(identifier, password,mode)
+      app.clearAccountData()
+      setLastCookingSession(null)
       setAuthState(session)
       setLoginPassword('')
       app.setReloadNonce((previous) => previous + 1)
@@ -539,6 +445,10 @@ function App() {
     app.setImportedDetail(null)
     await logoutSession()
     setAuthState(null)
+    setAccount({profile:null,favorites:[]})
+    setCatalog([])
+    setLastCookingSession(null)
+    app.clearAccountData()
     setLoginIdentifier('')
     setLoginPassword('')
     app.setReloadNonce((previous) => previous + 1)
@@ -550,22 +460,25 @@ function App() {
     setProfileView(nextView)
   }
 
-  const handleCreateRecipe = async (payload: Parameters<typeof createRecipeDraft>[0]) => {
-    if (!isLoggedIn) {
-      app.setNotice('请先登录再创建菜谱。')
-      return
-    }
-
+  const handleCreateRecipe = async (payload: Parameters<typeof createRecipeDraft>[0], file: File | null, publish:boolean) => {
+    if (!isLoggedIn || isCreatingRecipe) return false
     setIsCreatingRecipe(true)
+    let saved=false
     try {
-      const recipe = await createRecipeDraft(payload)
-      app.setReloadNonce((previous) => previous + 1)
-      app.setSelectedRecipeId(recipe.id)
-      app.setNotice('菜谱已保存为私有。')
-    } catch (error) {
-      app.setNotice(error instanceof Error ? error.message : '创建菜谱失败。')
+      const recipe=await createRecipeDraft(payload)
+      saved=true
+      if(file) await requestJson('/api/community/media/'+recipe.id,{method:'POST',headers:{'Content-Type':file.type},body:file})
+      if(publish) await updateRecipeVisibility(recipe.id,'public')
+      app.setNotice(publish?'已发布到厨友广场。':'已保存到我的菜谱。')
+      if(publish)handleTabChange('community')
+      return true
+    } catch(error) {
+      app.setNotice((saved?'已保存私有草稿，可在下方重新上传或发布。':'')+(error instanceof Error?error.message:'创建失败。'))
+      return saved
     } finally {
       setIsCreatingRecipe(false)
+      app.setReloadNonce(n=>n+1)
+      refreshAccount()
     }
   }
 
@@ -577,6 +490,7 @@ function App() {
 
     try {
       await updateRecipeVisibility(recipeId, visibility)
+      refreshAccount()
       app.setReloadNonce((previous) => previous + 1)
       app.setNotice(visibility === 'public' ? '菜谱已公开，其他用户可以看到了。' : '菜谱已设为私有。')
     } catch (error) {
@@ -592,6 +506,7 @@ function App() {
     }
 
     const normalized = setConfiguredApiBaseUrl(nextUrl)
+    if(authState && normalized!==serverBaseUrl) window.dispatchEvent(new Event('kitchen-session-expired'))
     setServerBaseUrl(normalized)
     setServerBaseUrlDraft(normalized)
     setServerConnectionStatus(normalized ? `已保存服务器地址：${normalized}` : '已恢复为打包时的默认服务器地址。')
@@ -600,6 +515,7 @@ function App() {
 
   const handleResetServerBaseUrl = () => {
     const normalized = resetConfiguredApiBaseUrl()
+    if(authState && normalized!==serverBaseUrl) window.dispatchEvent(new Event('kitchen-session-expired'))
     setServerBaseUrl(normalized)
     setServerBaseUrlDraft(normalized)
     setServerConnectionStatus('已清除自定义服务器地址，正在使用打包时默认配置。')
@@ -837,16 +753,15 @@ function App() {
                 )}
 
                 {activeTab === 'community' && (
-                  <CommunityScreen
-                    posts={communityPosts}
-                    commentsByPostId={communityCommentsByPostId}
-                    requestedPostId={communityDetailRequest}
-                    likedPostIds={likedPostIds}
-                    isLoggedIn={isLoggedIn}
-                    currentUserLabel={currentUserLabel}
-                    onToggleLikePost={handleToggleLikeCommunityPost}
-                    onPublishPost={handlePublishCommunityPost}
-                    onAddComment={handleAddCommunityComment}
+                  <ChefFeed
+                    key={authState?.user.id}
+                    userId={authState?.user.id}
+                    initialAuthor={communityDetailRequest || ''}
+                    favorites={favoriteRecipeIds}
+                    onFavorite={toggleFavoriteRecipe}
+                    onOpen={openRecipe}
+                    onLogin={()=>handleTabChange('profile')}
+                    onPublish={()=>{handleTabChange('profile');setProfileView('posts')}}
                   />
                 )}
                 {activeTab === 'profile' && (
@@ -854,10 +769,10 @@ function App() {
                     isLoggedIn={isLoggedIn}
                     loginIdentifier={loginIdentifier}
                     loginPassword={loginPassword}
-                    currentUserLabel={currentUserLabel}
                     favoriteRecipes={favoriteRecipes}
                     recentHistoryItems={recentHistoryRecipes}
-                    myPosts={myCommunityPosts}
+                    profile={account.profile}
+                    onChanged={refreshAccount}
                     myRecipes={myRecipes}
                     isCreatingRecipe={isCreatingRecipe}
                     view={profileView}
@@ -868,15 +783,11 @@ function App() {
                     onViewChange={handleProfileViewChange}
                     onLoginIdentifierChange={setLoginIdentifier}
                     onLoginPasswordChange={setLoginPassword}
-                    onLoginSubmit={() => {
-                      void handleLoginSubmit()
-                    }}
+                    onLoginSubmit={handleLoginSubmit}
                     onLogout={() => {
                       void handleLogout()
                     }}
-                    onCreateRecipe={(payload) => {
-                      void handleCreateRecipe(payload)
-                    }}
+                    onCreateRecipe={handleCreateRecipe}
                     onToggleRecipeVisibility={(recipeId, visibility) => {
                       void handleToggleRecipeVisibility(recipeId, visibility)
                     }}
@@ -886,8 +797,8 @@ function App() {
                     onTestServerConnection={() => {
                       void handleTestServerConnection()
                     }}
-                    onOpenFavoriteRecipe={(recipeId) => openHomeEntry('detail', recipeId)}
-                    onOpenHistoryRecipe={(recipeId) => openHomeEntry('detail', recipeId)}
+                    onOpenFavoriteRecipe={openRecipe}
+                    onOpenHistoryRecipe={openRecipe}
                     onOpenImportHistory={openImportHistoryEntry}
                     onOpenMyPost={(postId) => {
                       setCommunityDetailRequest(postId)

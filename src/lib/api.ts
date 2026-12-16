@@ -106,16 +106,21 @@ export async function testApiServer(baseUrl = getConfiguredApiBaseUrl()): Promis
   return (await response.json()) as { status: string }
 }
 
-async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
+  const token = getAuthSession()?.token
   const response = await fetch(buildApiUrl(input), {
+    ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(getAuthSession()?.token ? { Authorization: `Bearer ${getAuthSession()!.token}` } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
-    ...init,
   })
 
+  if (token && token !== getAuthSession()?.token) throw new Error('登录状态已改变。')
+  if (response.status === 401 && token && input !== '/api/auth/login') {
+    window.dispatchEvent(new Event('kitchen-session-expired'))
+  }
   if (!response.ok) {
     let message = '请求失败，请稍后再试。'
 
@@ -134,10 +139,10 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T
 }
 
-export async function loginOrRegister(identifier: string, password: string): Promise<AuthSession> {
+export async function loginOrRegister(identifier: string, password: string, mode: 'login' | 'register'): Promise<AuthSession> {
   const session = await requestJson<AuthSession>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ identifier, password }),
+    body: JSON.stringify({ identifier, password, mode }),
   })
 
   if (typeof window !== 'undefined') {

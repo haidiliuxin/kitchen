@@ -99,6 +99,19 @@ export type PrepPlan = {
   note: string
 }
 
+export type Chef = {
+  id: string
+  name: string
+  avatar: string
+  bio: string
+  fans: number
+  followingCount: number
+  following: number
+  works: number
+}
+
+export type AccountData = { profile: Chef | null; favorites: string[] }
+
 export type AuthUser = {
   id: string
   identifier: string

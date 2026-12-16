@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import type { Recipe, CookingHistoryEntry } from '../../types.js'
 import type { RecipeDraftPayload } from '../../types.js'
-import type { CommunityPost } from './CommunityScreen.js'
+import { AccountPanel } from './AccountPanel.js'
+import type { Chef } from '../../types.js'
+import { requestJson } from '../../lib/api.js'
 
 export type ProfileView = 'overview' | 'favorites' | 'history' | 'imports' | 'posts'
 
@@ -9,10 +11,10 @@ type ProfileScreenProps = {
   isLoggedIn: boolean
   loginIdentifier: string
   loginPassword: string
-  currentUserLabel: string
   favoriteRecipes: Recipe[]
   recentHistoryItems: Array<{ entry: CookingHistoryEntry; recipe: Recipe }>
-  myPosts: CommunityPost[]
+  profile: Chef | null
+  onChanged: () => void
   myRecipes: Recipe[]
   isCreatingRecipe: boolean
   view: ProfileView
@@ -23,9 +25,9 @@ type ProfileScreenProps = {
   onViewChange: (view: ProfileView) => void
   onLoginIdentifierChange: (value: string) => void
   onLoginPasswordChange: (value: string) => void
-  onLoginSubmit: () => void
+  onLoginSubmit: (mode:'login'|'register') => Promise<void>
   onLogout: () => void
-  onCreateRecipe: (payload: RecipeDraftPayload) => void
+  onCreateRecipe: (payload: RecipeDraftPayload, file:File|null, publish:boolean) => Promise<boolean>
   onToggleRecipeVisibility: (recipeId: string, visibility: 'public' | 'private') => void
   onServerBaseUrlDraftChange: (value: string) => void
   onSaveServerBaseUrl: () => void
@@ -41,10 +43,9 @@ export function ProfileScreen({
   isLoggedIn,
   loginIdentifier,
   loginPassword,
-  currentUserLabel,
   favoriteRecipes,
   recentHistoryItems,
-  myPosts: _myPosts,
+  profile, onChanged,
   myRecipes,
   isCreatingRecipe,
   view,
@@ -66,7 +67,7 @@ export function ProfileScreen({
   onOpenFavoriteRecipe,
   onOpenHistoryRecipe,
   onOpenImportHistory,
-  onOpenMyPost: _onOpenMyPost,
+  onOpenMyPost,
 }: ProfileScreenProps) {
   const [recipeTitle, setRecipeTitle] = useState('')
   const [recipeDescription, setRecipeDescription] = useState('')
@@ -74,7 +75,16 @@ export function ProfileScreen({
   const [recipeIngredientsText, setRecipeIngredientsText] = useState('')
   const [recipeStepsText, setRecipeStepsText] = useState('')
 
-  const submitRecipeDraft = () => {
+  const [file,setFile]=useState<File|null>(null)
+  const [message,setMessage]=useState('')
+  const [mode,setMode]=useState<'login'|'register'>('login')
+  const [busy,setBusy]=useState(false)
+  const [fileKey,setFileKey]=useState(0)
+  const accept='image/png,image/jpeg,image/webp,video/mp4,video/webm'
+  const valid=(media:File)=>accept.split(',').includes(media.type)&&media.size<=80*1024*1024
+  const submitRecipeDraft = async (publish:boolean) => {
+    if(file&&!valid(file)){setMessage('请选择 80 MB 以内的 JPG、PNG、WebP、MP4 或 WebM。');return}
+    setMessage('')
     const ingredients = recipeIngredientsText
       .split('\n')
       .map((line) => line.trim())
@@ -96,14 +106,18 @@ export function ProfileScreen({
         durationMinutes: 3,
       }))
 
-    onCreateRecipe({
+    const saved=await onCreateRecipe({
       title: recipeTitle.trim(),
       description: recipeDescription.trim() || '自己创建的菜谱。',
       servings: recipeServings,
       ingredients,
       steps,
       tags: ['自制菜谱'],
-    })
+    },file,publish)
+    if(saved){
+      setRecipeTitle('');setRecipeDescription('');setRecipeIngredientsText('');setRecipeStepsText('')
+      setFile(null);setFileKey(n=>n+1);setMessage('已保存，请在下方管理菜谱。')
+    }else setMessage('保存失败，请检查网络和登录状态。')
   }
 
   const entryCards = useMemo(
@@ -295,9 +309,13 @@ export function ProfileScreen({
                 <span>步骤，每行一步</span>
                 <textarea value={recipeStepsText} onChange={(event) => setRecipeStepsText(event.target.value)} placeholder={'鸡翅划刀并腌 20 分钟\n放入空气炸锅 180 度 12 分钟\n翻面再烤 8 分钟'} />
               </label>
-              <button className="primary-button secondary-action-button" onClick={submitRecipeDraft} disabled={isCreatingRecipe || !recipeTitle.trim() || !recipeIngredientsText.trim() || !recipeStepsText.trim()}>
-                {isCreatingRecipe ? '保存中...' : '保存为私有菜谱'}
-              </button>
+              <label className="search-field">成品图或视频 · 选填，最大 80 MB
+                <input key={fileKey} type="file" accept={accept} onChange={e=>setFile(e.target.files?.[0]??null)}/>
+              </label>
+              {[true,false].map(publish=><button key={String(publish)} className={publish?'primary-button':'ghost-button'} onClick={()=>void submitRecipeDraft(publish)} disabled={isCreatingRecipe||!recipeTitle.trim()||!recipeIngredientsText.trim()||!recipeStepsText.trim()}>
+                {isCreatingRecipe?'保存中…':publish?'发布到广场':'保存为私有菜谱'}
+              </button>)}
+              {message&&<p role="status">{message}</p>}
             </div>
 
             {myRecipes.length > 0 ? (
@@ -312,6 +330,19 @@ export function ProfileScreen({
                       <span className="community-like-pill">{recipe.sourceType === 'imported' ? '导入' : '自制'}</span>
                     </div>
                     <p>{recipe.description}</p>
+                    <label>上传或替换成品图 / 视频
+                      <input type="file" accept={accept} disabled={busy} onChange={async e=>{
+                        const media=e.target.files?.[0]
+                        e.target.value=''
+                        if(!media)return
+                        if(!valid(media)){setMessage('格式不支持或文件超过 80 MB。');return}
+                        setBusy(true)
+                        try{
+                          await requestJson('/api/community/media/'+recipe.id,{method:'POST',headers:{'Content-Type':media.type},body:media})
+                          setMessage(recipe.title+' · 上传成功')
+                        }catch{setMessage('上传失败，请重试。')}finally{setBusy(false)}
+                      }}/>
+                    </label>
                     <div className="tag-row">
                       {recipe.tags.map((tag) => (
                         <span key={tag} className="tag">
@@ -346,57 +377,19 @@ export function ProfileScreen({
   return (
     <>
       <main className="mobile-page-stack">
-        <section className="panel mobile-page-section profile-hero-card ds-page-header ds-primary-header">
-          <span className="section-kicker">我的</span>
-          <h1>{isLoggedIn ? `${currentUserLabel} 的账户` : '欢迎登录'}</h1>
-          <p className="profile-hero-copy">
-            登录后会记住当前身份，你的评论、发布和个人内容也会按这个身份展示。
-          </p>
-        </section>
-
-        <section className="panel mobile-page-section profile-form-card ds-card ds-card-task">
-          <div className="profile-avatar">{isLoggedIn ? currentUserLabel.slice(0, 2) : '游客'}</div>
-
-          <div className="profile-field-group">
-            <label className="search-field">
-              <span>手机号 / 邮箱 / 昵称</span>
-              <input
-                value={loginIdentifier}
-                onChange={(event) => onLoginIdentifierChange(event.target.value)}
-                placeholder="输入你的登录标识"
-                disabled={isLoggedIn}
-              />
-            </label>
-
-            <label className="search-field">
-              <span>密码</span>
-              <input
-                type="password"
-                value={loginPassword}
-                onChange={(event) => onLoginPasswordChange(event.target.value)}
-                placeholder="输入密码"
-                disabled={isLoggedIn}
-              />
-            </label>
-          </div>
-
-          <div className="profile-actions">
-            {!isLoggedIn ? (
-              <button className="primary-button secondary-action-button" onClick={onLoginSubmit} disabled={!loginIdentifier.trim() || !loginPassword.trim()}>
-                登录
-              </button>
-            ) : (
-              <button className="ghost-button secondary-action-button" onClick={onLogout}>
-                退出登录
-              </button>
-            )}
-          </div>
-        </section>
-
-        <section className="panel mobile-page-section profile-status-card ds-card ds-card-state">
-          <span className="section-kicker">当前状态</span>
-          <strong>{isLoggedIn ? `当前已登录：${currentUserLabel}` : '未登录，登录后可以评论并保留个人身份。'}</strong>
-        </section>
+        {isLoggedIn?<AccountPanel profile={profile} account={loginIdentifier} onChanged={onChanged}
+          onAuthor={onOpenMyPost} onLogout={onLogout} onPublish={()=>onViewChange('posts')}/>:
+          <form className="chef-person" onSubmit={async e=>{
+            e.preventDefault()
+            setBusy(true)
+            try{await onLoginSubmit(mode)}finally{setBusy(false)}
+          }}>
+            <h2>{mode==='login'?'欢迎回来':'注册小白下厨'}</h2>
+            <input required autoComplete="username" aria-label="账号" placeholder="登录账号或邮箱" value={loginIdentifier} onChange={e=>onLoginIdentifierChange(e.target.value)}/>
+            <input required type="password" aria-label="密码" autoComplete={mode==='login'?'current-password':'new-password'} minLength={mode==='login'?4:8} placeholder={mode==='login'?'密码':'设置密码，至少 8 位'} value={loginPassword} onChange={e=>onLoginPasswordChange(e.target.value)}/>
+            <nav><button className="chef-primary" disabled={busy}>{mode==='login'?'登录':'注册并登录'}</button>
+            <button type="button" disabled={busy} onClick={()=>{onLoginPasswordChange('');setMode(mode==='login'?'register':'login')}}>{mode==='login'?'注册新账号':'已有账号，去登录'}</button></nav>
+          </form>}
 
         <section className="panel mobile-page-section server-settings-card ds-card ds-card-task">
           <div className="section-heading compact-heading">
@@ -456,13 +449,13 @@ export function ProfileScreen({
           <div className="section-heading compact-heading">
             <div>
               <span className="section-kicker">功能入口</span>
-              <h3>进入我的二级页面</h3>
+              <h3>我的厨房</h3>
             </div>
           </div>
 
           <div className="community-entry-grid">
             {entryCards.map((item) => (
-              <button key={item.id} type="button" className="community-entry-button" onClick={() => onViewChange(item.id)}>
+              <button key={item.id} type="button" className="community-entry-button" disabled={!isLoggedIn} onClick={() => onViewChange(item.id)}>
                 <span>{item.kicker}</span>
                 <strong>{item.title}</strong>
                 <p>{item.description}</p>

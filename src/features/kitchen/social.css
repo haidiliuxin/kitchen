@@ -1,0 +1,152 @@
+.chef-feed,
+.chef-person,
+.chef-modal {
+  color: #35231c;
+  overflow-wrap: anywhere;
+}
+.chef-feed {
+  display: grid;
+  gap: 14px;
+  padding-bottom: 96px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chef-feed header,
+.chef-feed footer,
+.chef-cook,
+.chef-feed nav,
+.chef-person nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.chef-feed > header strong {
+  font-size: 21px;
+  letter-spacing: -1px;
+}
+.chef-feed button,
+.chef-person button,
+.chef-modal button {
+  font: 600 14px/1.3 var(--body, sans-serif);
+  border: none;
+  color: #684136;
+  background: #faf1e8;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: 24px;
+  box-shadow: none;
+}
+.chef-feed button[aria-pressed='true'],
+.chef-person button[aria-pressed='true'] {
+  background: #ffe2cf;
+  color: #ae3a13;
+}
+.chef-feed .chef-primary,
+.chef-person .chef-primary {
+  color: white;
+  background: #c74416;
+}
+.chef-feed .chef-name {
+  font-size: 16px;
+  background: transparent;
+  text-align: left;
+  max-width: 68%;
+}
+.chef-feed > nav {
+  justify-content: start;
+  gap: 4px;
+}
+.chef-feed > nav button {
+  flex: 1;
+  padding: 8px 4px;
+}
+.chef-post,
+.chef-person,
+.chef-modal {
+  border: 1px solid #f2e6da;
+  border-radius: 24px;
+  background: #fffdf9;
+  padding: 17px;
+  box-shadow: 0 6px 30px #67351009;
+}
+.chef-post {
+  padding: 0;
+  overflow: hidden;
+}
+.chef-post header,
+.chef-post footer {
+  padding: 10px 14px;
+}
+.chef-post footer {
+  border-top: 1px solid #f0e7df;
+  justify-content: space-evenly;
+}
+.chef-post section {
+  padding: 14px 20px;
+}
+.chef-post img,
+.chef-post video {
+  display: block;
+  width: 100%;
+  max-height: 57dvh;
+  object-fit: contain;
+  background: #201713;
+}
+.chef-post video {
+  height: 52dvh;
+}
+.chef-post h2,
+.chef-person h2 {
+  margin: 4px 0;
+  font-size: 23px;
+}
+.chef-post p,
+.chef-person p,
+.chef-modal p {
+  font-size: 15px;
+  line-height: 1.65;
+  margin: 10px 0;
+  white-space: pre-wrap;
+}
+.chef-cook,
+.chef-person nav {
+  margin: 12px 0;
+}
+.chef-cook span,
+.chef-person small {
+  color: #885d4c;
+  font-size: 14px;
+}
+.chef-modal {
+  width: min(94vw, 500px);
+  max-height: 78dvh;
+  margin: auto;
+}
+.chef-modal::backdrop {
+  background: #28160e80;
+}
+.chef-person input,
+.chef-person textarea,
+.chef-modal input,
+.chef-modal textarea,
+.profile-recipe-create-card input[type='file'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  border: 1px solid #eadad0;
+  background: white;
+  padding: 12px;
+  border-radius: 12px;
+  margin: 8px 0;
+}
+.chef-feed [role='alert'] {
+  color: #9e3616;
+}
+.chef-feed button:disabled,
+.chef-person button:disabled {
+  opacity: 0.55;
+}

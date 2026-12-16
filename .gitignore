@@ -23,6 +23,7 @@ data/
 !data/
 data/*
 !data/kitchen.sqlite
+/data/uploads/
 .env
 .env.*
 !.env.example
