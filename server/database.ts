@@ -34,6 +34,15 @@ function createTables(db: DatabaseSync): void {
       owner_user_id TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS import_receipts (
+      owner_user_id TEXT NOT NULL,
+      job_id TEXT NOT NULL,
+      request_key TEXT NOT NULL,
+      recipe_id TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      result_json TEXT NOT NULL,
+      PRIMARY KEY (owner_user_id, job_id)
+    );
+
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       identifier TEXT NOT NULL UNIQUE,
@@ -437,10 +446,10 @@ function seedRecipes(db: DatabaseSync): void {
   }
 }
 
-export function createDatabase(): DatabaseSync {
-  mkdirSync(path.dirname(databaseFilePath), { recursive: true })
+export function createDatabase(filename = databaseFilePath): DatabaseSync {
+  if (filename !== ':memory:') mkdirSync(path.dirname(filename), { recursive: true })
 
-  const db = new DatabaseSync(databaseFilePath)
+  const db = new DatabaseSync(filename)
   createTables(db)
   ensureStepVideoSegmentColumns(db)
   ensureRecipeOwnershipColumns(db)

@@ -40,12 +40,19 @@ body:has(.fc-sheet[open]) { overflow: hidden; }
 .focus-cook details { margin-top: 14px; color: #64646a; line-height: 1.6; }
 .focus-cook summary { cursor: pointer; padding: 10px 0; }
 .fc-nav {
+  flex-wrap: wrap;
   position: fixed; z-index: 10; bottom: 0; left: 50%; transform: translateX(-50%);
   width: min(100%,590px); padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   background: linear-gradient(transparent,#fff 15%);
 }
-.fc-nav button { flex: 1; min-height: 52px; border-radius: 15px; background: #f0f0f2; font-size: 18px; }
-.fc-nav button:last-child, .fc-sheet form button { color: white; background: var(--red); }
+.fc-nav > button { flex: 1; min-height: 52px; border-radius: 15px; background: #f0f0f2; font-size: 18px; }
+.fc-nav > button:last-child, .fc-sheet form button { color: white; background: var(--red); }
+.app-shell.app-shell-cooking:has(.fc-alarm-warning) { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
+.fc-alarm-warning {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 100%; padding: 6px 12px;
+  border-radius: 14px; background: #fff2dc; color: #693809; font-size: 14px; line-height: 1.45;
+}
+.fc-alarm-warning button { flex: none; color: #962e10; text-decoration: underline; }
 .fc-clock {
   position: fixed; z-index: 12; background: #17171bea; color: white; border-radius: 24px;
   padding: 1px 6px; box-shadow: 0 4px 15px #0002; font-variant-numeric: tabular-nums;

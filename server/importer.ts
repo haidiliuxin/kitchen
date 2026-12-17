@@ -1431,15 +1431,18 @@ async function fetchVideoTranscript(
   url: string,
   sourceType: FetchableSource['sourceType'],
   renderedExtraction?: RenderedVideoExtraction | null,
+  report?: (message: string) => void,
 ): Promise<VideoTranscriptResult> {
   if (sourceType !== 'video') {
     return { transcript: '', transcriptSegments: [], timelineChapters: [], extractionNotes: [] }
   }
 
+  report?.('正在读取视频字幕和章节…')
   const platform = await fetchPlatformVideoTranscript(url, renderedExtraction)
   if (!externalTranscriptWebhookUrl || platform.transcriptSegments.length > 0) return platform
 
   try {
+    report?.('正在提取音频并转写讲解，长视频需要更多时间。')
     const response = await fetch(externalTranscriptWebhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1681,7 +1684,7 @@ async function fetchPlatformVideoTranscript(
   }
 }
 
-async function fetchSourceFromUrl(url: string): Promise<FetchableSource> {
+async function fetchSourceFromUrl(url: string, report?: (message: string) => void): Promise<FetchableSource> {
   let parsedUrl: URL
 
   try {
@@ -1716,6 +1719,7 @@ async function fetchSourceFromUrl(url: string): Promise<FetchableSource> {
       renderedExtraction?.finalUrl || finalFetchedUrl,
       sourceType,
       renderedExtraction,
+      report,
     )
     const providerMetadata =
       provider === 'bilibili'
@@ -1781,7 +1785,7 @@ async function fetchSourceFromUrl(url: string): Promise<FetchableSource> {
   } catch (error) {
     const provider = detectVideoProvider(parsedUrl.toString()) ?? undefined
     if (provider) {
-      const transcriptResult = await fetchVideoTranscript(parsedUrl.toString(), 'video', null)
+      const transcriptResult = await fetchVideoTranscript(parsedUrl.toString(), 'video', null, report)
       const title = transcriptResult.metadataTitle || '未命名视频菜谱'
       const description = transcriptResult.metadataDescription || ''
       const content = (transcriptResult.metadataContent || '').slice(0, 20000)
@@ -2809,12 +2813,13 @@ function buildFallbackRecipeDraft(source: FetchableSource, evidence?: RecipeEvid
   }
 }
 
-export async function importRecipeFromUrl(url: string): Promise<{
+export async function importRecipeFromUrl(url: string, report?: (message: string) => void): Promise<{
   recipe: Recipe
   source: FetchableSource
   generationMode?: LlmProvider | 'fallback-draft'
 }> {
-  const source = await fetchSourceFromUrl(url)
+  const source = await fetchSourceFromUrl(url, report)
+  report?.('正在整理菜谱和步骤时间…')
   if (!isLlmConfigured()) {
     if (source.sourceType !== 'video') throw new Error('文章生成菜谱需要配置大模型密钥。')
     const clips = timedDraftClips(source)

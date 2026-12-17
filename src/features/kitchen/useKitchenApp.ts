@@ -63,46 +63,6 @@ type SpeechRecognitionLike = {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 
-const LOCAL_HISTORY_STORAGE_KEY = 'kitchen-helper:history'
-
-function readLocalHistory(): CookingHistoryEntry[] {
-  if (typeof window === 'undefined') {
-    return []
-  }
-
-  try {
-    const raw = window.localStorage.getItem(LOCAL_HISTORY_STORAGE_KEY)
-    if (!raw) {
-      return []
-    }
-
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) {
-      return []
-    }
-
-    return parsed.filter(
-      (item): item is CookingHistoryEntry =>
-        Boolean(item) &&
-        typeof item.id === 'string' &&
-        typeof item.recipeId === 'string' &&
-        typeof item.finishedAt === 'string',
-    )
-  } catch {
-    return []
-  }
-}
-
-function mergeHistoryEntries(...groups: CookingHistoryEntry[][]): CookingHistoryEntry[] {
-  const map = new Map<string, CookingHistoryEntry>()
-
-  groups.flat().forEach((entry) => {
-    map.set(entry.id, entry)
-  })
-
-  return [...map.values()].sort((left, right) => right.finishedAt.localeCompare(left.finishedAt))
-}
-
 declare global {
   interface Window {
     SpeechRecognition?: SpeechRecognitionConstructor
@@ -115,6 +75,7 @@ export function useKitchenApp() {
   const isNativePlatform = Capacitor.isNativePlatform()
   const [screen, setScreen] = useState<Screen>('discover')
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
+  const [importedDetail, setImportedDetail] = useState<Recipe | null>(null)
   const [recipesData, setRecipesData] = useState<Recipe[]>([])
   const [recommendations, setRecommendations] = useState<Recipe[]>([])
   const [searchQuery, setSearchQuery] = useState('')
@@ -123,7 +84,7 @@ export function useKitchenApp() {
   const [currentStepIndex, setCurrentStepIndex] = useState(0)
   const [assistantInput, setAssistantInput] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [history, setHistory] = useState<CookingHistoryEntry[]>(() => readLocalHistory())
+  const [history, setHistory] = useState<CookingHistoryEntry[]>([])
   const [coachOpen, setCoachOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(false)
@@ -156,8 +117,10 @@ export function useKitchenApp() {
   const lastNativeTranscriptRef = useRef({ text: '', at: 0 })
   const deferredQuery = useDeferredValue(searchQuery)
 
-  const selectedRecipe =
-    recipesData.find((recipe) => recipe.id === selectedRecipeId) ?? recipesData[0] ?? null
+  // Import detail is independent of the home feed's search and duration filters.
+  const findRecipe = (id: string | null) =>
+    recipesData.find(recipe => recipe.id === id) ?? (importedDetail?.id === id ? importedDetail : null)
+  const selectedRecipe = findRecipe(selectedRecipeId) ?? recipesData[0] ?? null
   const currentStep = selectedRecipe?.steps[currentStepIndex] ?? null
   const quickPrompts = selectedRecipe ? getQuickPrompts(selectedRecipe) : []
   const currentRecipeCompletions = selectedRecipe
@@ -284,7 +247,7 @@ export function useKitchenApp() {
           return
         }
 
-        setHistory((previous) => mergeHistoryEntries(nextHistory, previous))
+        setHistory(nextHistory)
       } catch (error) {
         if (cancelled) {
           return
@@ -308,18 +271,6 @@ export function useKitchenApp() {
       cancelled = true
     }
   }, [reloadNonce])
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return
-    }
-
-    try {
-      window.localStorage.setItem(LOCAL_HISTORY_STORAGE_KEY, JSON.stringify(history))
-    } catch {
-      // Ignore storage write failures and keep in-memory state.
-    }
-  }, [history])
 
   const timer = useCookingTimer(label => {
     setNotice(label + '：计时结束，请检查锅里的状态。')
@@ -820,16 +771,15 @@ export function useKitchenApp() {
     setVoiceEnabled(false)
   }
 
-  const openPrep = (recipeId?: string) => {
-    const recipe = recipeId
-      ? recipesData.find((item) => item.id === recipeId) ?? selectedRecipe
-      : selectedRecipe
+  const openPrep = (source?: string | Recipe) => {
+    const recipe = typeof source === 'string' ? findRecipe(source) : source ?? selectedRecipe
 
     if (!recipe) {
       return
     }
 
     startTransition(() => {
+      if (typeof source === 'object') setImportedDetail(source)
       setSelectedRecipeId(recipe.id)
       setPrepServings(Math.max(1, recipe.servings))
       setPrepMissingIngredients([])
@@ -871,7 +821,7 @@ export function useKitchenApp() {
   }
 
   const resumeCooking = (recipeId: string, stepIndex: number) => {
-    const recipe = recipesData.find((item) => item.id === recipeId)
+    const recipe = findRecipe(recipeId)
     if (!recipe) {
       return
     }
@@ -972,6 +922,8 @@ export function useKitchenApp() {
     liveCoachNote,
     setScreen,
     setSelectedRecipeId,
+    setImportedDetail,
+    clearAccountData: () => {setRecipesData([]);setHistory([]);setImportedDetail(null);setSelectedRecipeId(null);setRecommendations([])},
     setSearchQuery,
     setDifficulty,
     setTimeLimit,

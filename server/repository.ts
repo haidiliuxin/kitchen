@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   CookingHistoryEntry,
+  ImportAnalyzeResponse,
   MissingIngredient,
   PrepIngredient,
   PrepPlan,
@@ -331,7 +332,7 @@ export function getCookingHistory(db: DatabaseSync, userId?: string | null): Coo
       SELECT h.id, h.recipe_id, h.finished_at
       FROM cooking_history h
       JOIN recipes r ON r.id = h.recipe_id
-      WHERE (? IS NULL OR h.user_id IS NULL OR h.user_id = ?)
+      WHERE h.user_id IS ?
         AND (
           r.visibility IN ('official', 'public')
           OR (? IS NOT NULL AND r.owner_user_id = ?)
@@ -339,7 +340,6 @@ export function getCookingHistory(db: DatabaseSync, userId?: string | null): Coo
       ORDER BY finished_at DESC
     `)
     .all(
-      userId ?? null,
       userId ?? null,
       userId ?? null,
       userId ?? null,
@@ -414,6 +414,7 @@ export function saveImportedRecipe(
   ownerUserId?: string | null,
   visibility: RecipeVisibility = 'private',
   sourceType: RecipeSourceType = 'imported',
+  receipt?: { id: string; requestKey: string; result: ImportAnalyzeResponse },
 ): Recipe {
   db.exec('BEGIN')
 
@@ -589,6 +590,14 @@ export function saveImportedRecipe(
       }
     })
 
+    // A committed recipe and its acknowledgement must survive a lost response together.
+    if (receipt) {
+      if (!ownerUserId) throw new Error('导入任务缺少用户信息。')
+      db.prepare(`
+        INSERT INTO import_receipts (owner_user_id, job_id, request_key, recipe_id, result_json)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(ownerUserId, receipt.id, receipt.requestKey, recipe.id, JSON.stringify(receipt.result))
+    }
     db.exec('COMMIT')
     return {
       ...recipe,

@@ -402,6 +402,12 @@ export function CookScreen({
         {expanded && <div><button onClick={timer.reset}>重置</button><button onClick={timer.cancel}>取消</button></div>}
       </div>}
           <div className="fc-nav">
+            {timer.lockScreenMessage && (
+              <div className="fc-alarm-warning" role="status">
+                <span>{timer.lockScreenMessage}</span>
+                <button type="button" onClick={() => void timer.enableLockScreen()}>开启锁屏提醒</button>
+              </div>
+            )}
             <button
               className="ghost-button"
               disabled={currentStepIndex === 0}
@@ -476,7 +482,6 @@ export function CookScreen({
               </form>
 
             </details>}
-            {timer.lockScreenMessage && <div role="status">{timer.lockScreenMessage}<button onClick={() => void timer.enableLockScreen()}>开启锁屏提醒</button></div>}
             <h2>步骤目录</h2>
             {selectedRecipe.steps.map((step,i) => <button key={i} className="fc-link" aria-current={i === currentStepIndex} onClick={() => onJumpToStep(i)}>{i+1}　{step.title}</button>)}
             {selectedRecipe.rescueTips.map(t => <details key={t.issue}><summary>{t.issue}</summary>{t.answer}</details>)}

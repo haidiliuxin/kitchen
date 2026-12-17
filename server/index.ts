@@ -1,3 +1,4 @@
+import { installCommunity } from './community.js'
 import { EdgeTTS } from 'node-edge-tts'
 import 'dotenv/config'
 import { existsSync } from 'node:fs'
@@ -9,6 +10,7 @@ import type { AuthUser } from './auth.js'
 import { getAiRuntimeInfo, getKitchenCoachReply } from './ai.js'
 import { createDatabase, databaseFilePath } from './database.js'
 import { importRecipeFromUrl } from './importer.js'
+import { ImportJobs } from './import-jobs.js'
 import {
   createPrepPlan,
   getCookingHistory,
@@ -47,14 +49,7 @@ function getRequestUser(request: express.Request): AuthUser | null {
 }
 
 function getRequestUserId(request: express.Request): string | null {
-  const user = getRequestUser(request)
-  if (user) {
-    return user.id
-  }
-
-  const headerValue = request.headers['x-kitchen-user-id']
-  const userId = Array.isArray(headerValue) ? headerValue[0] : headerValue
-  return typeof userId === 'string' && userId.trim() ? userId.trim().slice(0, 120) : null
+  return getRequestUser(request)?.id ?? null
 }
 
 function requireRequestUser(request: express.Request, response: express.Response): AuthUser | null {
@@ -262,7 +257,9 @@ app.get('/api/health', (_request, response) => {
   })
 })
 
-app.post('/api/auth/login', (request, response) => {
+installCommunity(app, db, getRequestUser)
+
+app.post('/api/auth/login', async (request, response) => {
   const identifier = request.body?.identifier
   const password = request.body?.password
 
@@ -277,7 +274,8 @@ app.post('/api/auth/login', (request, response) => {
   }
 
   try {
-    const result = registerOrLoginUser(db, identifier, password)
+    const mode = request.body.mode
+    const result = await registerOrLoginUser(db, identifier, password, mode === 'register' || mode === 'login' ? mode : 'legacy')
     response.status(result.isNewUser ? 201 : 200).json(result)
   } catch (error) {
     response.status(401).json({
@@ -565,7 +563,19 @@ app.post('/api/imports/from-link', async (request, response) => {
   }
 })
 
-app.post('/api/imports/analyze', async (request, response) => {
+const importJobs = new ImportJobs(db)
+
+app.get('/api/imports/jobs/:id', (request, response) => {
+  const user = requireRequestUser(request, response)
+  if (!user) return
+  const state = importJobs.read(user.id, request.params.id)
+  response.set('Cache-Control', 'no-store')
+  if (state) response.json(state)
+  else response.status(404).json({ message: '任务已过期或后台已重启。请先在首页搜索菜名，确认是否已保存。' })
+})
+
+// Older APKs still use the synchronous endpoint.
+app.post(['/api/imports/analyze', '/api/imports/jobs'], async (request, response) => {
   const user = requireRequestUser(request, response)
   if (!user) {
     return
@@ -584,12 +594,13 @@ app.post('/api/imports/analyze', async (request, response) => {
     return
   }
 
-  try {
-    const imported = await importRecipeFromUrl(url.trim())
-    const savedRecipe = saveImportedRecipe(db, imported.recipe, user.id)
+  const requestKey = JSON.stringify([sourceType, url.trim()])
+  const run = async (id?: string, report?: (message: string) => void) => {
+    const imported = await importRecipeFromUrl(url.trim(), report)
+    const savedRecipe = imported.recipe
 
-    response.status(201).json({
-      status: 'ok',
+    const result = {
+      status: 'ok' as const,
       message: imported.generationMode === 'fallback-draft'
         ? `已生成草稿，请对照原链接核实步骤和用量：${savedRecipe.title}`
         : `已根据${sourceType === 'video' ? '视频' : '文档'}链接生成菜谱：${savedRecipe.title}`,
@@ -609,7 +620,23 @@ app.post('/api/imports/analyze', async (request, response) => {
         title: imported.source.title,
         sourceType: imported.source.sourceType,
       },
-    })
+    }
+    saveImportedRecipe(db, savedRecipe, user.id, 'private', 'imported', id ? { id, requestKey, result } : undefined)
+    return result
+  }
+  if (request.path === '/api/imports/jobs') {
+    const id = request.body?.id
+    if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) {
+      response.status(400).json({ message: '导入任务编号无效。' })
+      return
+    }
+    const state = importJobs.start(user.id, id, requestKey, report => run(id, report))
+    if (!state) response.status(409).json({ message: '任务编号已被其他链接使用。' })
+    else response.status(state.status === 'pending' ? 202 : 200).json(state)
+    return
+  }
+  try {
+    response.status(201).json(await run())
   } catch (error) {
     response.status(500).json({
       message:
