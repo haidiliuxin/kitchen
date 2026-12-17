@@ -30,10 +30,13 @@ const specificActions = [
   /收汁|收浓|汤汁浓稠/u,
   /出汁|出汤|出水|炒软|炒烂|汁水出来/u,
   /凝固|定型|炒熟|断生/u,
-  /盛出|出锅|装盘/u,
+  /盛出|出锅|装盘|捞出/u,
 ]
 
 function terms(text: string): Set<string> {
+  text = text.replace(/胡罗卜/g, '胡萝卜').replace(/鸡胸肉|鸡肉丁|鸡胸丁/g, '鸡丁')
+    .replace(/碗汁|酱汁|调味汁/g, '料汁').replace(/滑炒|滑油|划熟|滑熟/g, '滑熟')
+    .replace(/切成小丁|切小丁/g, '切丁').replace(/捞出来|捞出/g, '盛出')
   const tokens = new Set(text.toLowerCase().match(/[a-z]{3,}/g) ?? [])
   for (const block of text.match(/\p{Script=Han}+/gu) ?? []) {
     const chars = [...block]
@@ -105,7 +108,19 @@ function stepCandidates(
   const actionTerms = terms(step.instruction)
   const titleCues = specificActions.filter((cue) => cue.test(step.title))
   const stepCues = titleCues.length ? titleCues : specificActions.filter((cue) => cue.test(step.instruction))
+  // Short ASR cues split nouns from actions. Require two independent cues for a paraphrase.
+  const description = step.title + step.instruction
+  const vegetables = [...new Set(description.match(/胡萝卜|黄瓜|土豆|青椒|洋葱|西红柿|番茄|芹菜|茄子|莴笋|西葫芦/g))]
+  const pairedAction = (text: string) => {
+    if (/切|备菜/.test(step.title) && vegetables.filter(v => text.includes(v)).length >= 2
+      && /切|小丁|薄片|细丝/.test(text)) return true
+    if (/滑油|滑炒|滑熟/.test(description) && /下锅/.test(text) && /滑熟|划熟|滑散|划散|拨散|剥散/.test(text)) return true
+    if (/爆香|炒香/.test(description) && /炒香|爆香/.test(text)
+      && ['葱','姜','蒜','花椒','豆瓣','辣椒'].some(v => description.includes(v) && text.includes(v))) return true
+    return false
+  }
   const scoreText = (text: string) => {
+    if (pairedAction(text)) return 0.59
     if (stepCues.length && !stepCues.some((cue) => cue.test(text))) return 0
     const candidateTerms = terms(text)
     return Math.max(similarity(titleTerms, candidateTerms), similarity(actionTerms, candidateTerms))
@@ -181,4 +196,13 @@ export function matchVideoTimeline(
   }
 
   return paths.at(-1)!.clips
+}
+
+export function cueRange(cues: TimedTextSegment[], first: number, last: number, previous: number) {
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first <= previous ||
+      first < 0 || last < first || last >= cues.length) return
+  const startSeconds = Math.max(cues[first].startSeconds, cues[previous]?.endSeconds ?? 0)
+  const endSeconds = cues[last].endSeconds
+  if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || endSeconds-startSeconds < 0.5) return
+  return {startSeconds,endSeconds}
 }

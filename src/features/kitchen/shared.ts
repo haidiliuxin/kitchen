@@ -61,10 +61,9 @@ export function recipeCardStyle(recipe: Recipe): CSSProperties {
 export const OfflineSpeech = registerPlugin<{
   checkPermissions(): Promise<{ speechRecognition: PermissionState }>
   requestPermissions(): Promise<{ speechRecognition: PermissionState }>
-  playback(options: { active: boolean }): Promise<void>
   start(): Promise<void>
   stop(): Promise<void>
-  addListener(event: 'transcript', fn: (data: { text: string }) => void): Promise<PluginListenerHandle>
+  addListener(event: 'transcript' | 'partial', fn: (data: { text: string }) => void): Promise<PluginListenerHandle>
   addListener(event: 'failure', fn: (data: { message: string }) => void): Promise<PluginListenerHandle>
 }>('OfflineSpeech')
 
@@ -135,9 +134,15 @@ async function playOnline(blob: Blob, signal: AbortSignal) {
     URL.revokeObjectURL(url)
   }
 }
-const android = Capacitor.getPlatform() === 'android'
+let speaking = false
+let echoUntil = 0
+export const speechActive = () => speaking
+export const mayHearPlayback = () => speaking || Date.now() < echoUntil
 
 function playbackStatus(status: string) {
+  const active = status === 'playing' || status === 'fallback'
+  if (speaking && !active) echoUntil = Date.now() + 1500
+  speaking = active
   window.dispatchEvent(new CustomEvent('kitchen-playback', { detail: status }))
 }
 
@@ -147,7 +152,6 @@ export async function stopSpeaking() {
   playbackStatus('')
   if (Capacitor.isNativePlatform()) {
     await TextToSpeech.stop().catch(() => undefined)
-    if (android) await OfflineSpeech.playback({ active: false }).catch(() => undefined)
   } else {
     window.speechSynthesis?.cancel()
   }
@@ -168,7 +172,6 @@ export function createSpeechQueue() {
   const voice = localStorage.getItem(voiceKey)
   let buffer = ''
   let sentFirst = false
-  let started = false
   let failed = false
   let tail = Promise.resolve()
   let prefetchSlot = tail
@@ -195,8 +198,6 @@ export function createSpeechQueue() {
     tail = tail.then(async () => {
       await ready
       if (signal.aborted) return
-      if (!started && android) await OfflineSpeech.playback({ active: true })
-      started = true
       const prepared = await audio
       if (signal.aborted) return
       if (prepared) {
@@ -252,7 +253,6 @@ export function createSpeechQueue() {
       if (id !== playbackId) return
       cancelOnline = undefined
       playbackStatus(failed ? 'error' : '')
-      if (android) await OfflineSpeech.playback({ active: false }).catch(() => undefined)
     },
   }
 }

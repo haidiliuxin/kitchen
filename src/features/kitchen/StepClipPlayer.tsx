@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type StepVideoSegment = { startSeconds: number; endSeconds: number }
 
@@ -9,12 +9,22 @@ export function StepClipPlayer({
   url,
   poster,
   segment,
+  listening,
 }: {
   url: string
   poster?: string
+  listening: boolean
   segment?: StepVideoSegment
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !listening) return
+    const original = video.volume
+    const reduced = Math.min(original, 0.55)
+    video.volume = reduced
+    return () => { if (video.volume === reduced) video.volume = original }
+  }, [listening])
   const playableRange = useRef<StepVideoSegment | null>(null)
   const [fullVideo, setFullVideo] = useState(false)
   const fallback = () => {

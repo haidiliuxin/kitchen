@@ -28,6 +28,7 @@ type Props = {
   onOpen: (id: string) => void
   onLogin: () => void
   onPublish: () => void
+  initialFollowing: boolean
   initialAuthor: string
 }
 
@@ -73,10 +74,10 @@ export function ChefFeed({
   onOpen,
   onLogin,
   onPublish,
-  initialAuthor,
+  initialFollowing, initialAuthor,
 }: Props) {
   const [author, setAuthor] = useState(initialAuthor)
-  const [filter, setFilter] = useState('all')
+  const [filter, setFilter] = useState(initialFollowing ? 'following' : 'all')
   const [items, setItems] = useState<Post[]>([])
   const [profile, setProfile] = useState<Chef | null>(null)
   const [more, setMore] = useState(false)
@@ -243,7 +244,7 @@ export function ChefFeed({
                     {post.duration} 分钟 · {post.servings} 人份
                   </span>
                   <button className="chef-primary" onClick={() => onOpen(post.recipeId!)}>
-                    查看菜谱 ›
+                    我也要做
                   </button>
                 </div>
               )}

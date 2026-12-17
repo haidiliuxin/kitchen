@@ -28,11 +28,13 @@ type MainTab = 'home' | 'community' | 'profile'
 type AuthState = AuthSession
 const AUTH_STORAGE_KEY = 'kitchen-helper:auth'
 
-const tabItems: Array<{ id: MainTab; label: string; icon: string }> = [
-  { id: 'home', label: '首页', icon: '⌂' },
-  { id: 'community', label: '交流', icon: '✦' },
-  { id: 'profile', label: '我的', icon: '我' },
-]
+const tabItems = [
+  ['home','首页','M3 10 12 3l9 7v11h-7v-7h-4v7H3Z'],
+  ['community','社区','M16 21v-2a6 6 0 0 0-12 0v2 M10 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M17 4q6 4 0 7 M18 14q4 1 4 7'],
+  ['create','添加','M4 12h16 M12 4v16'],
+  ['favorites','收藏','M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z'],
+  ['profile','我的','M12 3a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M4 21a8 7 0 0 1 16 0Z'],
+] as const
 
 function readLocalStorageValue<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') {
@@ -78,6 +80,8 @@ function isValidApiBaseUrl(value: string): boolean {
 
 function App() {
   const app = useKitchenApp()
+  const createMenu = useRef<HTMLDialogElement>(null)
+  const [following,setFollowing] = useState(false)
   const [activeTab, setActiveTab] = useState<MainTab>('home')
   const [authState, setAuthState] = useState<AuthState | null>(() => readLocalStorageValue<AuthState | null>(AUTH_STORAGE_KEY, null))
   const [loginIdentifier, setLoginIdentifier] = useState('')
@@ -248,6 +252,7 @@ function App() {
   }, [authState])
 
   const handleTabChange = (nextTab: MainTab) => {
+    setFollowing(false)
     setActiveTab(nextTab)
     setHomeView('default')
     if (nextTab !== 'profile') {
@@ -262,6 +267,7 @@ function App() {
   }
 
   const handleAppBack = () => {
+    if (createMenu.current?.open) { createMenu.current.close(); return true }
     if (app.screen === 'prep') {
       app.setScreen('discover')
       if (returnToSearchAfterDetail) openSearchScreen()
@@ -700,7 +706,7 @@ function App() {
                     onDifficultyChange={app.setDifficulty as any}
                     onTimeLimitChange={app.setTimeLimit}
                     onSearchEntryClick={openSearchScreen}
-                    onImportEntryClick={openImportScreen}
+                    onFollowing={() => { handleTabChange(isLoggedIn ? 'community' : 'profile'); setFollowing(isLoggedIn) }}
                     onViewChange={setHomeView}
                   />
                 )}
@@ -709,7 +715,7 @@ function App() {
                   <ChefFeed
                     key={authState?.user.id}
                     userId={authState?.user.id}
-                    initialAuthor={communityDetailRequest || ''}
+                    initialFollowing={following} initialAuthor={communityDetailRequest || ''}
                     favorites={favoriteRecipeIds}
                     onFavorite={toggleFavoriteRecipe}
                     onOpen={openRecipe}
@@ -764,20 +770,26 @@ function App() {
           </div>
 
           {shouldShowBottomTabBar ? (
-            <nav className="bottom-tab-bar bottom-tab-bar-compact" aria-label="主导航">
-              {tabItems.map((item) => (
-                <button
-                  key={item.id}
-                  className={`bottom-tab-item ${activeTab === item.id ? 'bottom-tab-item-active' : ''}`}
-                  onClick={() => handleTabChange(item.id)}
-                >
-                  <span className="bottom-tab-icon" aria-hidden="true">
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </nav>
+            <>
+              <nav className="bottom-tab-bar kitchen-tabs" aria-label="主导航">
+                {tabItems.map(([id,label,path]) => (
+                  <button key={id} aria-label={label} aria-current={(profileView==='favorites' && activeTab==='profile' ? 'favorites' : activeTab)===id ? 'page' : undefined}
+                    onClick={() => {
+                      if(id==='create') return createMenu.current?.showModal()
+                      handleTabChange(id==='favorites' ? 'profile' : id)
+                      setProfileView(id==='favorites' && isLoggedIn ? 'favorites' : 'overview')
+                    }}>
+                    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={path}/></svg>
+                    {id!=='create' && label}
+                  </button>
+                ))}
+              </nav>
+              <dialog className="create-menu" ref={createMenu} aria-label="添加菜谱">
+                <button onClick={()=>{createMenu.current?.close();openImportScreen()}}>导入视频菜谱</button>
+                <button onClick={()=>{createMenu.current?.close();handleTabChange('profile');if(isLoggedIn)setProfileView('posts')}}>{isLoggedIn?'制作与发布菜谱':'登录后发布菜谱'}</button>
+                <button onClick={()=>createMenu.current?.close()}>取消</button>
+              </dialog>
+            </>
           ) : isSearchScreenOpen || isImportScreenOpen ? (
             <div className="bottom-tab-bar bottom-tab-bar-search-return">
               <button

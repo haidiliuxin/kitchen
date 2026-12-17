@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { coverPosition } from './recipeCover.js'
+import { useState } from 'react'
 import type { Recipe, CookingHistoryEntry } from '../../types.js'
 import type { RecipeDraftPayload } from '../../types.js'
 import { AccountPanel } from './AccountPanel.js'
@@ -120,44 +121,12 @@ export function ProfileScreen({
     }else setMessage('保存失败，请检查网络和登录状态。')
   }
 
-  const entryCards = useMemo(
-    () => [
-      {
-        id: 'favorites' as const,
-        kicker: '收藏',
-        title: '我的收藏',
-        description:
-          favoriteRecipes.length > 0
-            ? `现在已经收藏了 ${favoriteRecipes.length} 道菜，点进去继续看。`
-            : '把收藏的菜谱收进一个单独页面里，不再堆在总览页。',
-      },
-      {
-        id: 'history' as const,
-        kicker: '记录',
-        title: '最近做过',
-        description:
-          recentHistoryItems.length > 0
-            ? `最近做过 ${recentHistoryItems.length} 条内容，点进去继续回看。`
-            : '这里会承接最近完成的做菜记录。',
-      },
-      {
-        id: 'imports' as const,
-        kicker: '导入',
-        title: '导入历史',
-        description: '查看最近导入过的链接结果，继续回看或完善生成的菜谱。',
-      },
-      {
-        id: 'posts' as const,
-        kicker: '发布',
-        title: '我的菜谱',
-        description:
-          myRecipes.length > 0
-            ? `已经拥有 ${myRecipes.length} 道自己的菜谱，可以公开或保持私有。`
-            : '创建自己的菜谱，或把导入菜谱发布给其他用户。',
-      },
-    ],
-    [favoriteRecipes.length, recentHistoryItems.length, myRecipes.length],
-  )
+  const entryCards = [
+    {id:'posts', title:'我的菜谱'},
+    {id:'favorites', title:'我的收藏'},
+    {id:'history', title:'最近做过'},
+    {id:'imports', title:'导入历史'},
+  ] as const
 
   const renderTopbar = (title: string, kicker: string) => (
     <section className="panel mobile-page-section profile-hero-card ds-page-header ds-overlay-header">
@@ -188,7 +157,8 @@ export function ProfileScreen({
               {favoriteRecipes.length > 0 ? (
                 <div className="community-feed">
                   {favoriteRecipes.map((recipe) => (
-                    <article key={recipe.id} className="community-post-card profile-post-card ds-card ds-card-asset">
+                    <article key={recipe.id} className="community-post-card profile-post-card ds-card ds-card-asset favorite-dish">
+                      <div className="favorite-photo" aria-hidden="true" style={{backgroundPosition:coverPosition(recipe.title)}} />
                       <div className="community-post-head">
                         <div>
                           <span className="section-kicker">已收藏</span>
@@ -376,7 +346,8 @@ export function ProfileScreen({
 
   return (
     <>
-      <main className="mobile-page-stack">
+      <main className="mobile-page-stack kitchen-profile">
+        <h1>我的</h1>
         {isLoggedIn?<AccountPanel profile={profile} account={loginIdentifier} onChanged={onChanged}
           onAuthor={onOpenMyPost} onLogout={onLogout} onPublish={()=>onViewChange('posts')}/>:
           <form className="chef-person" onSubmit={async e=>{
@@ -391,14 +362,7 @@ export function ProfileScreen({
             <button type="button" disabled={busy} onClick={()=>{onLoginPasswordChange('');setMode(mode==='login'?'register':'login')}}>{mode==='login'?'注册新账号':'已有账号，去登录'}</button></nav>
           </form>}
 
-        <section className="panel mobile-page-section server-settings-card ds-card ds-card-task">
-          <div className="section-heading compact-heading">
-            <div>
-              <span className="section-kicker">服务器</span>
-              <h3>后端地址设置</h3>
-            </div>
-          </div>
-
+        <details className="server-settings-card"><summary>高级设置 · 后端地址</summary>
           <p className="server-settings-copy">
             如果你用 cloudflared / ngrok 做内网穿透，把公网 HTTPS 地址填在这里。以后地址变了，不用重新打 APK。
           </p>
@@ -443,22 +407,13 @@ export function ProfileScreen({
           </div>
 
           {serverConnectionStatus && <p className="server-settings-status">{serverConnectionStatus}</p>}
-        </section>
-
-        <section className="panel mobile-page-section community-entry-card ds-card-section">
-          <div className="section-heading compact-heading">
-            <div>
-              <span className="section-kicker">功能入口</span>
-              <h3>我的厨房</h3>
-            </div>
-          </div>
-
+        </details>
+        <section>
           <div className="community-entry-grid">
             {entryCards.map((item) => (
               <button key={item.id} type="button" className="community-entry-button" disabled={!isLoggedIn} onClick={() => onViewChange(item.id)}>
-                <span>{item.kicker}</span>
                 <strong>{item.title}</strong>
-                <p>{item.description}</p>
+                <span aria-hidden="true">›</span>
               </button>
             ))}
           </div>

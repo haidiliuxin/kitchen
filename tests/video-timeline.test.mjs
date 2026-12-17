@@ -58,3 +58,25 @@ test('does not use the dish title as evidence for a cooking action', () => {
     timelineChapters: [],
   }), [{ startSeconds: 12.04, endSeconds: 16.9 }])
 })
+
+test('matches split ingredient and action cues without assigning an introduction', () => {
+  const steps = [{title:'切配菜',instruction:'胡萝卜和黄瓜切丁'}, {title:'滑油鸡丁',instruction:'下锅滑熟'}, {title:'炒香底料',instruction:'葱蒜炒香'}]
+  const transcriptSegments = ['今天做黄瓜和胡萝卜','先准备工具','胡萝卜和黄瓜','切成小丁','鸡丁下锅','用筷子拨散','加入葱花蒜末炒香'].map((text,i)=>({text,startSeconds:i*2,endSeconds:i*2+2}))
+  const clips = matchVideoTimeline(steps,{transcriptSegments,timelineChapters:[]})
+  assert.deepEqual(clips.map(c=>c?.startSeconds),[4,8,12])
+})
+
+test('cue indexes resolve to source times and reject overlapping or invented indexes', async () => {
+  const {cueRange} = await import('../server-dist/server/video-timeline.js')
+  assert.deepEqual(cueRange(segments,1,2,0),{startSeconds:4.1,endSeconds:11.52})
+  for (const [a,b] of [[0,1],[2,1],[1,9],[1.2,3]]) assert.equal(cueRange(segments,a,b,0),undefined)
+})
+
+test('Bilibili playback cache separates parts and rejects unrelated origins', async () => {
+  const {playbackKey} = await import('../server-dist/server/playback.js')
+  const url = new URL('https://upos.bilivideo.com/file')
+  const ref = 'https://www.bilibili.com/video/BV1zZAAerEJ3/?p=2'
+  assert.equal(playbackKey(url,ref),'BV1zZAAerEJ3-2')
+  assert.equal(playbackKey(url,ref.replace('www.bilibili.com','example.com')),undefined)
+  assert.equal(playbackKey(url,ref+'bad'),undefined)
+})

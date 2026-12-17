@@ -9,4 +9,8 @@ if (-not (Test-Path $venvPython)) {
 
 $env:PYTHONIOENCODING = 'utf-8'
 
+$env:PATH = "$serviceDir\.venv\Scripts;$env:PATH"
+if (-not $env:WHISPER_MODEL_SIZE -and (Test-Path "$serviceDir\.cache\models--Systran--faster-whisper-base\snapshots\*\model.bin")) {
+  $env:WHISPER_MODEL_SIZE = 'base'
+}
 & $venvPython -m uvicorn app:app --host 127.0.0.1 --port 8790 --app-dir $serviceDir

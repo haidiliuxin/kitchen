@@ -1,3 +1,4 @@
+import { playbackKey, preparePlayback } from './playback.js'
 import { installCommunity } from './community.js'
 import { EdgeTTS } from 'node-edge-tts'
 import 'dotenv/config'
@@ -477,6 +478,15 @@ app.get('/api/media/proxy', async (request, response) => {
   if (targetUrl.protocol !== 'http:' && targetUrl.protocol !== 'https:') {
     response.status(400).json({ message: '只允许代理 HTTP/HTTPS 媒体。' })
     return
+  }
+
+  const key = playbackKey(targetUrl, referer)
+  if (key && db.prepare('SELECT 1 FROM step_videos WHERE video_url=? AND credit_url=? LIMIT 1').get(rawUrl,referer)) {
+    const file = await preparePlayback(key)
+    if (file) {
+      response.sendFile(file)
+      return
+    }
   }
 
   const upstreamHeaders: Record<string, string> = {

@@ -1,6 +1,6 @@
 import { useCookingTimer } from './useCookingTimer.js'
 import { maxTimerSeconds } from './timerCommand.js'
-import { parseCommand } from './voiceCommand'
+import { extractWakeRequest, parseCommand, playbackRequest } from './voiceCommand'
 import { Capacitor } from '@capacitor/core'
 import { SpeechRecognition } from '@capacitor-community/speech-recognition'
 import {
@@ -29,7 +29,7 @@ import type { CookingHistoryEntry, Difficulty, MissingIngredient, PrepPlan, Reci
 import {
   createMessage,
   OfflineSpeech,
-  stopSpeaking,
+  stopSpeaking, speechActive, mayHearPlayback,
   createSpeechQueue,
   speak,
   type ChatMessage,
@@ -293,6 +293,7 @@ export function useKitchenApp() {
 
     const safeIndex = Math.max(0, Math.min(nextIndex, selectedRecipe.steps.length - 1))
     setCurrentStepIndex(safeIndex)
+    window.scrollTo(0, 0)
     setCoachOpen(false)
     setMenuOpen(false)
   }
@@ -310,7 +311,9 @@ export function useKitchenApp() {
     void stopSpeaking()
   }, [])
 
+  const stepVideo = () => document.querySelector<HTMLVideoElement>('.focus-cook video.step-video-player')
   const openCoach = () => {
+    stepVideo()?.pause()
     setMenuOpen(false)
     setCoachOpen(true)
     setMessages([])
@@ -322,6 +325,7 @@ export function useKitchenApp() {
       return
     }
 
+    if (handleVoiceCommand(question)) return
     setCoachOpen(true)
     setMenuOpen(false)
     const recipeId = selectedRecipe.id
@@ -355,33 +359,15 @@ export function useKitchenApp() {
       if (pendingReply.current === controller) setIsAssistantLoading(false)
     }
   }
-  const handleVoiceCommand = useEffectEvent((transcript: string): boolean => {
+  const handleVoiceCommand = (transcript: string): boolean => {
     const command = parseCommand(transcript, wakeWords)
     if (!command || !selectedRecipe || !currentStep) return false
     setLastVoiceCommand(transcript)
+    if (coachOpen || speechActive() || isAssistantLoading) closeCoach()
+    setMenuOpen(false)
+    setNotice(null)
     switch (command.kind) {
-      case 'scroll': {
-        const root = document.scrollingElement ?? document.documentElement
-        const limit = Math.max(0, root.scrollHeight - window.innerHeight)
-        const distance = Math.max(100, window.innerHeight - 160)
-        const top = Math.max(0, Math.min(limit, window.scrollY + command.direction * distance))
-        if (Math.abs(top - window.scrollY) < 2) {
-          setNotice(command.direction > 0 ? '已经到底了。切换做菜步骤请说“下一步”。' : '已经到顶部了。')
-        } else {
-          setNotice(null)
-          window.scrollTo({ top, behavior: 'smooth' })
-        }
-        break
-      }
-      case 'page': {
-        if (command.index === 2) { openCoach(); break }
-        const page = document.querySelectorAll('.cook-page-section')[1 - command.index]
-        if (page) {
-          setNotice(null)
-          page.scrollIntoView({ block: 'start', behavior: 'smooth' })
-        } else setNotice('没有这个页面，请说“第一页”“第二页”或“第三页”。')
-        break
-      }
+      case 'silence': break
       case 'next':
       case 'back':
       case 'step': {
@@ -417,10 +403,22 @@ export function useKitchenApp() {
       }
     }
     return true
-  })
+  }
   const handleSpokenInput = useEffectEvent(async (transcript: string) => {
-    const text = transcript.trim()
+    if (mayHearPlayback()) {
+      const control = playbackRequest(transcript, wakeWords)
+      if (!control) return
+      transcript = control
+      if (speechActive()) closeCoach()
+    }
+    const request = extractWakeRequest(transcript, wakeWords)
+    const text = request ?? transcript.trim()
     if (!text || screen !== 'cook' || !voiceEnabled) return
+    const video = stepVideo()
+    if (video && !video.paused) {
+      if (!request) return
+      video.pause()
+    }
     if (handleVoiceCommand(text)) return
     if (coachOpen && /^(退出|关闭|退下|再见|谢谢)(小白教练)?$/.test(text)) {
       closeCoach()
@@ -668,6 +666,15 @@ export function useKitchenApp() {
       setVoiceEnabled(false)
     }
     const listeners = [
+      OfflineSpeech.addListener('partial', ({ text }) => {
+        if (disposed || !extractWakeRequest(text, wakeWords)) return
+        const video = stepVideo()
+        if (speechActive()) {
+          pendingReply.current?.abort()
+          void stopSpeaking()
+          openCoach()
+        } else if (video && !video.paused) openCoach()
+      }),
       OfflineSpeech.addListener('transcript', ({ text }) => {
         if (disposed) return
         setLastVoiceCommand(text)

@@ -29,7 +29,7 @@ type HomeScreenProps = {
   onDifficultyChange: (value: (typeof difficultyOptions)[number]) => void
   onTimeLimitChange: (value: TimeLimit) => void
   onSearchEntryClick: () => void
-  onImportEntryClick: () => void
+  onFollowing: () => void
   onViewChange?: (view: 'default' | 'history' | 'detail') => void
 }
 
@@ -132,12 +132,17 @@ export function HomeScreen(props: HomeScreenProps) {
     <main className="dish-feed">
       <header className="feed-nav">
         <h1>发现</h1>
+        <button onClick={props.onFollowing}>关注</button>
         <button onClick={() => openHomeSubpage('history')}>最近做过</button>
         <button className="feed-search" onClick={props.onSearchEntryClick} aria-label="搜索菜谱">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         </button>
-        <button className="feed-add" onClick={props.onImportEntryClick} aria-label="导入菜谱">＋</button>
       </header>
+      <div className="quick-filters">
+        {([['全部','全部','全部'],['15 分钟内','全部',15],['新手友好','零失败','全部'],['周末进阶','周末进阶','全部']] as const).map(([label,d,t]) =>
+          <button key={label} aria-pressed={props.difficulty===d && props.timeLimit===t} onClick={()=>{props.onDifficultyChange(d);props.onTimeLimitChange(t)}}>{label}</button>)}
+      </div>
+      <details className="fine-filter"><summary>筛选{props.difficulty!=='全部' && ' · '+props.difficulty}{props.timeLimit!=='全部' && ' · '+props.timeLimit+' 分钟内'}</summary>
       <div className="feed-filters">
         <select aria-label="难度" value={props.difficulty} onChange={e => props.onDifficultyChange(difficultyOptions[e.target.selectedIndex])}>
           {difficultyOptions.map(v => <option key={v} value={v}>{v === '全部' ? '全部难度' : v}</option>)}
@@ -148,6 +153,7 @@ export function HomeScreen(props: HomeScreenProps) {
         {(props.difficulty !== '全部' || props.timeLimit !== '全部') &&
           <button onClick={() => { props.onDifficultyChange('全部'); props.onTimeLimitChange('全部') }}>重置</button>}
       </div>
+      </details>
       {ongoingRecipe && props.ongoingCookingSession && (
         <button className="feed-resume" onClick={() => props.onResumeCooking(ongoingRecipe.id, props.ongoingCookingSession!.stepIndex)}>
           继续做 · {ongoingRecipe.title}　 第 {props.ongoingCookingSession.stepIndex + 1} 步 ›

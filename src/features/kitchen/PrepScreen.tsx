@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { coverPosition } from './recipeCover.js'
 import { formatMinutes } from './shared.js'
 import './recipeReady.css'
@@ -47,6 +48,7 @@ export function PrepScreen({
     originalAmount: ingredient.amount,
     scaledAmount: ingredient.amount,
   }))
+  const [choosing,setChoosing] = useState(false)
   const hasMissingIngredients = missingIngredients.length > 0
 
   const notes = [...new Set(ingredients.map(i => i.note).filter(Boolean))]
@@ -80,11 +82,12 @@ export function PrepScreen({
           return <div key={name + index} className="rr-item">
             <div>
               <strong>{name}</strong><span>{scaledAmount}</span>
-              <button aria-pressed={missing} onClick={() => onToggleMissingIngredient(name, scaledAmount)}>{missing ? '已标缺' : '缺少'}</button>
+              {(choosing || missing) && <button aria-pressed={missing} onClick={() => onToggleMissingIngredient(name, scaledAmount)}>{missing ? '已标缺' : '缺少'}</button>}
             </div>
             {missing && <label>缺少用量 <input aria-label={name + '缺少用量'} value={getMissingAmount(missingIngredients,name)} onChange={e => onMissingAmountChange(name,e.target.value)} /></label>}
           </div>
         })}
+        <button className="rr-select" onClick={()=>setChoosing(!choosing)}>{choosing ? "完成选择" : "选择缺少的食材 ›"}</button>
         {hasMissingIngredients && prepPlan?.shoppingLinks.map(link => <a key={link.platform} href={link.url} target="_blank" rel="noreferrer">{link.label} ›</a>)}
         <p>厨具 · {(prepPlan?.tools ?? selectedRecipe.tools).join('、') || '按步骤准备'}</p>
         {!!notes.length && <details><summary>用量说明</summary>{notes.map(note => <p key={note}>{note}</p>)}</details>}

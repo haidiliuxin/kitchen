@@ -301,12 +301,19 @@ export function CookScreen({
                   alt={`${currentStep.title} 离线动作演示`}
                 />
               ) : playableStepMedia.kind === 'video' ? (
+                <>
                 <StepClipPlayer
                   key={[currentStepIndex, playableStepMedia.url, stepVideoSegment?.startSeconds, stepVideoSegment?.endSeconds].join(':')}
                   url={playableStepMedia.url}
                   poster={currentStep.video.posterUrl}
                   segment={stepVideoSegment}
+                  listening={voiceEnabled}
                 />
+                <button className="fc-ask-video" onClick={voiceEnabled ? onOpenCoach : onToggleVoice}
+                  disabled={!voiceEnabled && voiceStatus === 'unsupported'}>
+                  {voiceEnabled ? '问小白教练' : '开启语音呼叫'}
+                </button>
+                </>
               ) : playableStepMedia.kind === 'embed' ? (
                 <iframe
                   className="step-video-player step-video-frame"
@@ -371,6 +378,7 @@ export function CookScreen({
           </button>
         </div>
         <p>{currentStep.instruction}</p>
+        {currentStep.durationMinutes > 0 && <span className="step-estimate">预计 {currentStep.durationMinutes} 分钟</span>}
         <div className="fc-tip">{currentStep.sensoryCue || liveCoachNote}</div>
         <h2>{used.length ? '本步用料' : '整道菜用料'}</h2>
         <div className="fc-ingredients">
@@ -432,11 +440,11 @@ export function CookScreen({
         <div>
           <div className="fc-row"><h2>{coachOpen ? '小白教练' : '步骤与设置'}</h2><button aria-label="关闭" onClick={dismiss}>×</button></div>
           {coachOpen ? <>
+            <div className="fc-wave" aria-hidden="true">{Array.from({length: 35}, (_,i) => <i key={i} style={{ animationDelay: (-i * .13) + 's' }}/>)}</div>
             <div className="fc-answer" aria-live="polite">
               <small>{question?.text}</small>
               <p>{answer || (isAssistantLoading ? '正在想办法…' : voiceEnabled ? '我在，请说。' : '想问点什么？')}</p>
             </div>
-            <div className="fc-wave" aria-hidden="true">{Array.from({length: 35}, (_,i) => <i key={i} style={{ animationDelay: (-i * .13) + 's' }}/>)}</div>
             {answer && <button onClick={() => playing ? void stopSpeaking() : void speak(answer)}>{playing ? '停止朗读' : '重新朗读'}</button>}
             {!question && <div className="fc-choices">{quickPrompts.slice(0,2).map(q => <button key={q} onClick={() => onPromptClick(q)}>{q}</button>)}</div>}
             <form onSubmit={e => { e.preventDefault(); onAssistantSubmit() }}>

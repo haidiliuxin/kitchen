@@ -3,6 +3,7 @@ package com.kitchenassistant.xiaobaixiachuu;
 import android.Manifest;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
+import android.media.audiofx.AcousticEchoCanceler;
 import android.media.MediaRecorder;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -29,14 +30,6 @@ public class OfflineSpeechPlugin extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicInteger generation = new AtomicInteger();
     private volatile boolean background;
-    private volatile long muteUntil;
-
-    @PluginMethod
-    public void playback(PluginCall call) {
-        muteUntil = android.os.SystemClock.elapsedRealtime() + (call.getBoolean("active", false) ? 120000 : 350);
-        call.resolve();
-    }
-
     @PluginMethod
     public void start(PluginCall call) {
         if (getPermissionState("speechRecognition") != PermissionState.GRANTED || background) {
@@ -50,6 +43,7 @@ public class OfflineSpeechPlugin extends Plugin {
     private void listen(int id, PluginCall call) {
         boolean started = false;
         AudioRecord mic = null;
+        AcousticEchoCanceler echo = null;
         try (Model model = new Model(StorageService.sync(getContext(), MODEL, "speech"));
              Recognizer decoder = new Recognizer(model, RATE)) {
             if (generation.get() != id) {
@@ -62,6 +56,13 @@ public class OfflineSpeechPlugin extends Plugin {
             if (min <= 0) throw new IOException("不支持 16 kHz 录音");
             mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 RATE, channel, format, Math.max(min * 2, RATE * 2));
+            // Keep recognition available on devices without a working hardware AEC.
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echo = AcousticEchoCanceler.create(mic.getAudioSessionId());
+                    if (echo != null) echo.setEnabled(true);
+                }
+            } catch (RuntimeException ignored) { }
             mic.startRecording();
             if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 throw new IOException("无法录音，请检查麦克风是否被占用");
@@ -69,17 +70,19 @@ public class OfflineSpeechPlugin extends Plugin {
             call.resolve();
             started = true;
             short[] frame = new short[1600];
-            boolean muted = false;
+            String previousPartial = "";
             while (generation.get() == id) {
                 int count = mic.read(frame, 0, frame.length);
                 if (count <= 0) throw new IOException("录音中断：" + count);
-                if (android.os.SystemClock.elapsedRealtime() < muteUntil) {
-                    if (!muted) decoder.reset();
-                    muted = true;
+                if (!decoder.acceptWaveForm(frame, count)) {
+                    String partial = new JSONObject(decoder.getPartialResult()).optString("partial").replace(" ", "");
+                    if (!partial.equals(previousPartial) && generation.get() == id) {
+                        previousPartial = partial;
+                        if (!partial.isEmpty()) notifyListeners("partial", new JSObject().put("text", partial));
+                    }
                     continue;
                 }
-                muted = false;
-                if (!decoder.acceptWaveForm(frame, count)) continue;
+                previousPartial = "";
                 String text = new JSONObject(decoder.getResult()).optString("text").replace(" ", "");
                 if (!text.isEmpty() && generation.get() == id) {
                     notifyListeners("transcript", new JSObject().put("text", text));
@@ -90,6 +93,7 @@ public class OfflineSpeechPlugin extends Plugin {
             if (!started) call.reject(message);
             else if (generation.get() == id) notifyListeners("failure", new JSObject().put("message", message));
         } finally {
+            if (echo != null) echo.release();
             if (mic != null) mic.release();
         }
     }
