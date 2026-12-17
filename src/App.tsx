@@ -116,7 +116,6 @@ function App() {
   const [authState, setAuthState] = useState<AuthState | null>(() => readLocalStorageValue<AuthState | null>(AUTH_STORAGE_KEY, null))
   const [loginIdentifier, setLoginIdentifier] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
-  const [isHomeDetailOpen, setIsHomeDetailOpen] = useState(false)
   const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>(() =>
     readLocalStorageValue<CommunityPost[]>(COMMUNITY_POSTS_STORAGE_KEY, initialCommunityPosts),
   )
@@ -163,7 +162,7 @@ function App() {
   const isLoggedIn = Boolean(authState)
   const currentUserLabel = authState?.user?.displayName ?? '游客'
   const shouldShowBottomTabBar =
-    !isSearchScreenOpen && !isImportScreenOpen && !(activeTab === 'home' && isHomeDetailOpen)
+    !isSearchScreenOpen && !isImportScreenOpen
   const scrollPositionsRef = useRef<Record<string, number>>({})
   const currentViewKey = isCookingFlow
     ? `flow:${app.screen}`
@@ -331,7 +330,6 @@ function App() {
 
   const handleTabChange = (nextTab: MainTab) => {
     setActiveTab(nextTab)
-    setIsHomeDetailOpen(false)
     setHomeView('default')
     if (nextTab !== 'profile') {
       setProfileView('overview')
@@ -347,7 +345,8 @@ function App() {
   const handleAppBack = () => {
     if (app.screen === 'prep') {
       app.setScreen('discover')
-      openHomeEntry('detail', app.selectedRecipe?.id ?? null)
+      if (returnToSearchAfterDetail) openSearchScreen()
+      else if (activeTab === 'home') openHomeEntry(homeView === 'history' ? 'history' : 'default')
       return true
     }
 
@@ -355,8 +354,7 @@ function App() {
       if (app.coachOpen) { app.closeCoach(); return true }
       if (app.menuOpen) { app.setMenuOpen(false); return true }
       app.disableVoice()
-      app.setScreen('discover')
-      openHomeEntry('detail', app.selectedRecipe?.id ?? null)
+      app.setScreen('prep')
       return true
     }
 
@@ -373,16 +371,6 @@ function App() {
 
     if (isSearchScreenOpen) {
       closeSearchScreen()
-      return true
-    }
-
-    if (activeTab === 'home' && isHomeDetailOpen) {
-      if (returnToSearchAfterDetail) {
-        setReturnToSearchAfterDetail(false)
-        setIsSearchScreenOpen(true)
-      } else {
-        openHomeEntry('default')
-      }
       return true
     }
 
@@ -416,27 +404,23 @@ function App() {
   const openSearchScreen = () => {
     setIsImportScreenOpen(false)
     setIsSearchScreenOpen(true)
-    setIsHomeDetailOpen(false)
     setReturnToSearchAfterDetail(false)
   }
 
   const closeSearchScreen = () => {
     setIsSearchScreenOpen(false)
-    setIsHomeDetailOpen(false)
     setReturnToSearchAfterDetail(false)
   }
 
   const openImportScreen = () => {
     setIsSearchScreenOpen(false)
     setIsImportScreenOpen(true)
-    setIsHomeDetailOpen(false)
     setImportScreenEntryRequest((previous) => ({ view: 'default', token: previous.token + 1 }))
     setReturnToSearchAfterDetail(false)
   }
 
   const closeImportScreen = () => {
     setIsImportScreenOpen(false)
-    setIsHomeDetailOpen(false)
     setReturnToSearchAfterDetail(false)
   }
 
@@ -444,7 +428,10 @@ function App() {
     setActiveTab('home')
     setIsSearchScreenOpen(false)
     setIsImportScreenOpen(false)
-    setIsHomeDetailOpen(view === 'detail')
+    if (view === 'detail') {
+      app.openPrep(recipeId ?? undefined)
+      return
+    }
     setHomeView(view)
     setHomeEntryRequest((previous) => ({
       view,
@@ -665,10 +652,9 @@ function App() {
               missingIngredients={app.prepMissingIngredients}
               isLoading={app.isPrepPlanLoading}
               error={app.prepPlanError}
-              onBack={() => {
-                app.setScreen('discover')
-                openHomeEntry('detail', app.selectedRecipe?.id ?? null)
-              }}
+              onBack={handleAppBack}
+              favorite={favoriteRecipeIds.includes(app.selectedRecipe.id)}
+              onFavorite={() => toggleFavoriteRecipe(app.selectedRecipe!.id)}
               onServingsChange={app.setPrepServings}
               onToggleMissingIngredient={app.toggleMissingIngredient}
               onMissingAmountChange={app.updateMissingIngredientAmount}
@@ -698,10 +684,7 @@ function App() {
               assistantInput={app.assistantInput}
               isAssistantLoading={app.isAssistantLoading}
               isFinishing={app.isFinishing}
-              onBackToDiscover={() => {
-                app.setScreen('discover')
-                app.disableVoice()
-              }}
+              onBackToDiscover={handleAppBack}
               onJumpToStep={app.jumpToStep}
               onToggleVoice={() => {
                 app.timer.prepareAudio()
@@ -804,7 +787,6 @@ function App() {
               <>
                 {activeTab === 'home' && (
                   <HomeScreen
-                    selectedRecipe={app.selectedRecipe}
                     recipesData={app.recipesData}
                     searchQuery={app.searchQuery}
                     difficulty={app.difficulty as any}
@@ -814,43 +796,19 @@ function App() {
                     recipesError={app.recipesError}
                     historyCount={app.history.length}
               history={app.history}
-              currentRecipeCompletions={app.currentRecipeCompletions}
                     requestedEntry={homeEntryRequest}
                     favoriteRecipeIds={favoriteRecipeIds}
                     ongoingCookingSession={lastCookingSession}
-                    onStartCooking={(recipeId) => {
-                      setIsHomeDetailOpen(false)
-                      setHomeView('default')
-                      setReturnToSearchAfterDetail(false)
-                      if (recipeId) {
-                        app.openPrep(recipeId)
-                        return
-                      }
-
-                      app.openPrep()
-                    }}
                     onResumeCooking={(recipeId, stepIndex) => app.resumeCooking(recipeId, stepIndex)}
                     onToggleFavorite={toggleFavoriteRecipe}
                     onRetry={app.retryLoading}
-                    onSelectRecipe={(recipeId) => {
-                      app.setSelectedRecipeId(recipeId)
-                      app.setScreen('discover')
-                    }}
+                    onSelectRecipe={app.openPrep}
                     onSearchQueryChange={app.setSearchQuery}
                     onDifficultyChange={app.setDifficulty as any}
                     onTimeLimitChange={app.setTimeLimit}
                     onSearchEntryClick={openSearchScreen}
                     onImportEntryClick={openImportScreen}
-                    onDetailOpenChange={setIsHomeDetailOpen}
                     onViewChange={setHomeView}
-                    onDetailBackToSearch={
-                      returnToSearchAfterDetail
-                        ? () => {
-                            setReturnToSearchAfterDetail(false)
-                            setIsSearchScreenOpen(true)
-                          }
-                        : undefined
-                    }
                   />
                 )}
 
@@ -904,8 +862,8 @@ function App() {
                     onTestServerConnection={() => {
                       void handleTestServerConnection()
                     }}
-                    onOpenFavoriteRecipe={(recipeId) => openHomeEntry('detail', recipeId)}
-                    onOpenHistoryRecipe={(recipeId) => openHomeEntry('detail', recipeId)}
+                    onOpenFavoriteRecipe={app.openPrep}
+                    onOpenHistoryRecipe={app.openPrep}
                     onOpenImportHistory={openImportHistoryEntry}
                     onOpenMyPost={(postId) => {
                       setCommunityDetailRequest(postId)

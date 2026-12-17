@@ -1,3 +1,6 @@
+import { coverPosition } from './recipeCover.js'
+import { formatMinutes } from './shared.js'
+import './recipeReady.css'
 import type { MissingIngredient, PrepIngredient, PrepPlan, Recipe } from '../../types.js'
 
 type PrepScreenProps = {
@@ -7,6 +10,8 @@ type PrepScreenProps = {
   missingIngredients: MissingIngredient[]
   isLoading: boolean
   error: string | null
+  favorite: boolean
+  onFavorite: () => void
   onBack: () => void
   onServingsChange: (servings: number) => void
   onToggleMissingIngredient: (name: string, defaultAmount: string) => void
@@ -30,7 +35,7 @@ export function PrepScreen({
   missingIngredients,
   isLoading,
   error,
-  onBack,
+  favorite, onFavorite, onBack,
   onServingsChange,
   onToggleMissingIngredient,
   onMissingAmountChange,
@@ -44,119 +49,56 @@ export function PrepScreen({
   }))
   const hasMissingIngredients = missingIngredients.length > 0
 
+  const notes = [...new Set(ingredients.map(i => i.note).filter(Boolean))]
   return (
-    <main className="mobile-page-stack prep-screen">
-      <header className="recipe-detail-topbar ds-detail-topbar">
-        <button className="back-button ghost-button small-button recipe-detail-back-button" onClick={onBack}>
-          <span className="back-button-icon" aria-hidden="true">←</span>
-          <span>返回菜谱</span>
-        </button>
-        <div className="recipe-detail-topbar-copy">
-          <span className="section-kicker">备菜模式</span>
-          <strong>{selectedRecipe.title}</strong>
-        </div>
+    <main className="recipe-ready">
+      <header>
+        <button aria-label="返回" onClick={onBack}>‹</button>
+        <button aria-pressed={favorite} onClick={onFavorite}>{favorite ? '♥ 已收藏' : '♡ 收藏'}</button>
       </header>
-
-      <section className="panel mobile-page-section prep-hero ds-page-header ds-primary-header">
-        <span className="section-kicker">先备好，再开火</span>
-        <h1>这次做几人份？</h1>
-        <p>系统会按人数换算食材。视频导入菜谱会优先参考视频里识别到的基础份量，再做人数换算。</p>
-        <div className="prep-serving-row" role="group" aria-label="选择人数">
-          {[1, 2, 3, 4, 5, 6].map((option) => (
-            <button
-              key={option}
-              type="button"
-              className={`prep-serving-button ${servings === option ? 'prep-serving-button-active' : ''}`}
-              onClick={() => onServingsChange(option)}
-            >
-              {option} 人
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="panel mobile-page-section ds-card-section">
-        <div className="section-heading compact-heading">
-          <div>
-            <span className="section-kicker">食材核对</span>
-            <h2>按 {servings} 人份准备</h2>
-          </div>
-          {isLoading ? <span className="pill-muted">计算中</span> : null}
-        </div>
-
-        {error ? (
-          <div className="empty-state-card">
-            <strong>备菜计划暂时无法加载</strong>
-            <p>{error}</p>
-            <button className="primary-button" onClick={onRefreshPlan}>重新计算</button>
-          </div>
-        ) : null}
-
-        <ul className="prep-ingredient-list">
-          {ingredients.map((ingredient) => {
-            const checked = isMissing(missingIngredients, ingredient.name)
-            return (
-              <li key={ingredient.name} className="prep-ingredient-item">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleMissingIngredient(ingredient.name, ingredient.scaledAmount)}
-                  />
-                  <span>
-                    <strong>{ingredient.name}</strong>
-                    <small>{ingredient.scaledAmount}</small>
-                    {ingredient.note ? <em>{ingredient.note}</em> : null}
-                  </span>
-                </label>
-                {checked ? (
-                  <input
-                    className="prep-missing-input"
-                    value={getMissingAmount(missingIngredients, ingredient.name)}
-                    onChange={(event) => onMissingAmountChange(ingredient.name, event.target.value)}
-                    placeholder="缺多少？"
-                  />
-                ) : null}
-              </li>
-            )
-          })}
-        </ul>
-      </section>
-
-      <section className="panel mobile-page-section ds-card-section">
-        <div className="section-heading compact-heading">
-          <div>
-            <span className="section-kicker">工具与补买</span>
-            <h2>{hasMissingIngredients ? '缺的食材可以先补齐' : '确认厨房工具'}</h2>
-          </div>
-        </div>
-        <div className="tool-row">
-          {(prepPlan?.tools ?? selectedRecipe.tools).map((tool) => (
-            <span key={tool} className="tool-chip">{tool}</span>
-          ))}
-        </div>
-        <p className="prep-note">{prepPlan?.note ?? '确认食材和工具都在手边，再进入正式做菜。'}</p>
-        {hasMissingIngredients && prepPlan ? (
-          <div className="prep-shopping-actions">
-            {prepPlan.shoppingLinks.map((link) => (
-              <a key={link.platform} className="ghost-button prep-shopping-link" href={link.url} target="_blank" rel="noreferrer">
-                {link.label}
-              </a>
-            ))}
-          </div>
-        ) : null}
-      </section>
-
-      <div className="recipe-detail-bottom-bar prep-bottom-bar">
-        <div className="detail-actions">
-          <button className="ghost-button recipe-detail-favorite-button" onClick={onRefreshPlan}>
-            重新计算
-          </button>
-          <button className="primary-button recipe-detail-cta" onClick={onStartCooking} disabled={isLoading}>
-            食材已备齐，开始做菜
-          </button>
+      <div className="rr-title">
+        <div aria-hidden="true" style={{ backgroundPosition: coverPosition(selectedRecipe.title) }} />
+        <div>
+          <h1>{selectedRecipe.title}</h1>
+          <span>{selectedRecipe.difficulty} · {formatMinutes(selectedRecipe.duration)} · {selectedRecipe.steps.length} 步</span>
         </div>
       </div>
+      <p className="rr-tip">{selectedRecipe.highlight || selectedRecipe.description}</p>
+      <section>
+        <div className="rr-head">
+          <h2>食材清单</h2>
+          <div role="group" aria-label="用餐人数">
+            <button aria-label="减少人数" disabled={servings <= 1} onClick={() => onServingsChange(servings - 1)}>−</button>
+            <strong>{servings} 人份</strong>
+            <button aria-label="增加人数" disabled={servings >= 6} onClick={() => onServingsChange(servings + 1)}>＋</button>
+          </div>
+        </div>
+        {isLoading && <small role="status">正在换算用量…</small>}
+        {error && <div role="alert">换算失败，当前显示原方 {selectedRecipe.servings} 人份。<button onClick={onRefreshPlan}>重试</button></div>}
+        {ingredients.map(({name, scaledAmount},index) => {
+          const missing = isMissing(missingIngredients, name)
+          return <div key={name + index} className="rr-item">
+            <div>
+              <strong>{name}</strong><span>{scaledAmount}</span>
+              <button aria-pressed={missing} onClick={() => onToggleMissingIngredient(name, scaledAmount)}>{missing ? '已标缺' : '缺少'}</button>
+            </div>
+            {missing && <label>缺少用量 <input aria-label={name + '缺少用量'} value={getMissingAmount(missingIngredients,name)} onChange={e => onMissingAmountChange(name,e.target.value)} /></label>}
+          </div>
+        })}
+        {hasMissingIngredients && prepPlan?.shoppingLinks.map(link => <a key={link.platform} href={link.url} target="_blank" rel="noreferrer">{link.label} ›</a>)}
+        <p>厨具 · {(prepPlan?.tools ?? selectedRecipe.tools).join('、') || '按步骤准备'}</p>
+        {!!notes.length && <details><summary>用量说明</summary>{notes.map(note => <p key={note}>{note}</p>)}</details>}
+      </section>
+      <details>
+        <summary>做法预览 · {selectedRecipe.steps.length} 步</summary>
+        {selectedRecipe.steps.map((step,i) => <div key={i}><strong>{i+1}. {step.title}</strong><p>{step.instruction}</p></div>)}
+      </details>
+      <details>
+        <summary>烹饪要点与常见问题</summary>
+        <p>{selectedRecipe.description}</p><p>{selectedRecipe.riskNote}</p>
+        {selectedRecipe.rescueTips.map(t => <div key={t.issue}><strong>{t.issue}</strong><p>{t.answer}</p></div>)}
+      </details>
+      <footer><button disabled={isLoading || !selectedRecipe.steps.length} onClick={onStartCooking}>开始跟做</button></footer>
     </main>
   )
 }
