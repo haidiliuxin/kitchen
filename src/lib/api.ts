@@ -40,7 +40,7 @@ export function setConfiguredApiBaseUrl(value: string): string {
     }
   }
 
-  return normalized
+  return getConfiguredApiBaseUrl()
 }
 
 export function resetConfiguredApiBaseUrl(): string {
@@ -93,17 +93,24 @@ function getAuthSession(): AuthSession | null {
   }
 }
 
-export async function testApiServer(baseUrl = getConfiguredApiBaseUrl()): Promise<{
-  status: string
-}> {
-  const normalized = normalizeApiBaseUrl(baseUrl)
-  const response = await fetch(`${normalized}/api/health`)
-
-  if (!response.ok) {
-    throw new Error(`服务器返回 ${response.status}`)
+export function parseServerAddress(input: string): string | null {
+  let value = input.trim()
+  if (/^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\/?$/.test(value)) value = 'http://' + value
+  if (!/^https?:\/\/[^/]/i.test(value) || /[\s\\?#]/.test(value)) return null
+  try {
+    const url = new URL(value)
+    if (url.username || url.password || url.port === '0') return null
+    return normalizeApiBaseUrl(url.href)
+  } catch {
+    return null
   }
+}
 
-  return (await response.json()) as { status: string }
+export async function testApiServer(baseUrl: string, signal: AbortSignal) {
+  const response = await fetch(normalizeApiBaseUrl(baseUrl) + '/api/health', { signal, cache: 'no-store' })
+  if (!response.ok) throw new Error('服务器返回 HTTP ' + response.status + '，请核对地址和端口。')
+  const payload = await response.json()
+  if (payload?.status !== 'ok') throw new Error('服务状态异常，请检查后端。')
 }
 
 export async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {

@@ -1045,49 +1045,6 @@
   gap: 14px;
 }
 
-.server-settings-card {
-  display: grid;
-  gap: 16px;
-}
-
-.server-settings-copy,
-.server-settings-status {
-  margin: 0;
-  color: var(--muted);
-  line-height: 1.6;
-}
-
-.server-settings-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.server-settings-current {
-  display: grid;
-  gap: 6px;
-  padding: 14px 16px;
-  border-radius: 18px;
-  background: rgba(255, 248, 238, 0.86);
-  border: 1px solid rgba(122, 83, 52, 0.1);
-}
-
-.server-settings-current span {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.server-settings-current strong {
-  overflow-wrap: anywhere;
-  color: var(--text-strong);
-}
-
-@media (max-width: 520px) {
-  .server-settings-actions {
-    grid-template-columns: 1fr;
-  }
-}
-
 .section-heading {
   display: flex;
   justify-content: space-between;

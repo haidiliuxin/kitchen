@@ -20,6 +20,7 @@ import {
   resetConfiguredApiBaseUrl,
   setConfiguredApiBaseUrl,
   testApiServer,
+  parseServerAddress,
   updateRecipeVisibility,
 } from './lib/api.js'
 import type { AuthSession, AccountData, Recipe } from './types.js'
@@ -64,20 +65,6 @@ function restoreScrollPosition(top: number) {
   document.scrollingElement?.scrollTo({ top, left: 0, behavior: 'auto' })
 }
 
-function isValidApiBaseUrl(value: string): boolean {
-  const normalized = value.trim()
-  if (!normalized) {
-    return true
-  }
-
-  try {
-    const parsedUrl = new URL(normalized)
-    return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:'
-  } catch {
-    return false
-  }
-}
-
 function App() {
   const app = useKitchenApp()
   const createMenu = useRef<HTMLDialogElement>(null)
@@ -87,6 +74,7 @@ function App() {
   const [loginIdentifier, setLoginIdentifier] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
   const [account,setAccount] = useState<AccountData>({profile:null,favorites:[]})
+  const [searchStatus,setSearchStatus] = useState('')
   const [catalog,setCatalog] = useState<Recipe[]>([])
   const [revision, setRevision] = useState(0)
   const refreshAccount = () => setRevision(n=>n+1)
@@ -101,7 +89,7 @@ function App() {
   })
   const [profileView, setProfileView] = useState<ProfileView>('overview')
   const [serverBaseUrl, setServerBaseUrl] = useState(() => getConfiguredApiBaseUrl())
-  const [serverBaseUrlDraft, setServerBaseUrlDraft] = useState(() => getConfiguredApiBaseUrl())
+  const [serverBaseUrlDraft, setServerBaseUrlDraft] = useState(() => getConfiguredApiBaseUrl() || window.location.origin)
   const [serverConnectionStatus, setServerConnectionStatus] = useState<string | null>(null)
   const [isTestingServerConnection, setIsTestingServerConnection] = useState(false)
   const [isCreatingRecipe, setIsCreatingRecipe] = useState(false)
@@ -133,7 +121,7 @@ function App() {
         ? 'overlay:search'
         : activeTab === 'home'
           ? `tab:home:${homeView}`
-          : `tab:${activeTab}`
+          : activeTab === 'profile' ? `tab:profile:${profileView}` : `tab:${activeTab}`
 
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
@@ -213,12 +201,18 @@ function App() {
   },[authState,activeTab,revision,serverBaseUrl])
 
   useEffect(()=>{
-    if(activeTab!=='profile')return
+    if(activeTab!=='profile' && !isSearchScreenOpen)return
+    if(isSearchScreenOpen) setSearchStatus('正在加载菜谱…')
     let stopped=false
-    fetchRecipes().then(data=>{if(!stopped)setCatalog(data)})
-      .catch(()=>{if(!stopped)setServerConnectionStatus('菜谱同步失败，请检查网络。')})
+    fetchRecipes().then(data=>{
+      if(!stopped){ setCatalog(data); setSearchStatus('') }
+    }).catch(()=>{
+      if(stopped) return
+      if(isSearchScreenOpen) setSearchStatus('暂时连不上服务器，请检查网络后重新打开搜索。')
+      else setServerConnectionStatus('菜谱同步失败，请检查网络。')
+    })
     return ()=>{stopped=true}
-  },[activeTab,revision,authState,serverBaseUrl])
+  },[activeTab,revision,authState,serverBaseUrl,isSearchScreenOpen])
 
   useLayoutEffect(() => {
     const savedTop = scrollPositionsRef.current[currentViewKey] ?? 0
@@ -252,6 +246,7 @@ function App() {
   }, [authState])
 
   const handleTabChange = (nextTab: MainTab) => {
+    app.setNotice(null)
     setFollowing(false)
     setActiveTab(nextTab)
     setHomeView('default')
@@ -327,17 +322,20 @@ function App() {
   handleAppBackRef.current = handleAppBack
 
   const openSearchScreen = () => {
+    app.setNotice(null)
     setIsImportScreenOpen(false)
     setIsSearchScreenOpen(true)
     setReturnToSearchAfterDetail(false)
   }
 
   const closeSearchScreen = () => {
+    app.setSearchQuery('')
     setIsSearchScreenOpen(false)
     setReturnToSearchAfterDetail(false)
   }
 
   const openImportScreen = () => {
+    app.setNotice(null)
     setIsSearchScreenOpen(false)
     setIsImportScreenOpen(true)
     setImportScreenEntryRequest((previous) => ({ view: 'default', token: previous.token + 1 }))
@@ -459,8 +457,8 @@ function App() {
       saved=true
       if(file) await requestJson('/api/community/media/'+recipe.id,{method:'POST',headers:{'Content-Type':file.type},body:file})
       if(publish) await updateRecipeVisibility(recipe.id,'public')
-      app.setNotice(publish?'已发布到厨友广场。':'已保存到我的菜谱。')
       if(publish)handleTabChange('community')
+      app.setNotice(publish?'已发布到厨友广场。':'已保存到我的菜谱。')
       return true
     } catch(error) {
       app.setNotice((saved?'已保存私有草稿，可在下方重新上传或发布。':'')+(error instanceof Error?error.message:'创建失败。'))
@@ -488,57 +486,80 @@ function App() {
     }
   }
 
-  const handleSaveServerBaseUrl = () => {
-    const nextUrl = serverBaseUrlDraft.trim()
-    if (!isValidApiBaseUrl(nextUrl)) {
-      setServerConnectionStatus('地址格式不对，请填写 http:// 或 https:// 开头的服务器地址。')
-      return
-    }
+  useEffect(() => {
+    if (!app.notice) return
+    const delay = /成功|已保存|已发布|已退出|已创建|已收藏/.test(app.notice) ? 3000 : 8000
+    const id = window.setTimeout(() => app.setNotice(null), delay)
+    return () => window.clearTimeout(id)
+  }, [app.notice, app.setNotice])
 
-    const normalized = setConfiguredApiBaseUrl(nextUrl)
-    if(authState && normalized!==serverBaseUrl) window.dispatchEvent(new Event('kitchen-session-expired'))
-    setServerBaseUrl(normalized)
-    setServerBaseUrlDraft(normalized)
-    setServerConnectionStatus(normalized ? `已保存服务器地址：${normalized}` : '已恢复为打包时的默认服务器地址。')
-    app.setReloadNonce((previous) => previous + 1)
+  const testRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => testRequest.current?.abort(), [])
+
+  const changeServerDraft = (value: string) => {
+    testRequest.current?.abort()
+    testRequest.current = null
+    setIsTestingServerConnection(false)
+    setServerConnectionStatus(null)
+    setServerBaseUrlDraft(value)
   }
 
-  const handleResetServerBaseUrl = () => {
-    const normalized = resetConfiguredApiBaseUrl()
-    if(authState && normalized!==serverBaseUrl) window.dispatchEvent(new Event('kitchen-session-expired'))
-    setServerBaseUrl(normalized)
-    setServerBaseUrlDraft(normalized)
-    setServerConnectionStatus('已清除自定义服务器地址，正在使用打包时默认配置。')
+  const validAddress = () => {
+    const address = parseServerAddress(serverBaseUrlDraft)
+    if (!address) setServerConnectionStatus('请输入 IP 和端口或完整的 HTTP / HTTPS 地址。')
+    return address
+  }
+
+  const applyAddress = (reset: boolean) => {
+    const address = reset ? null : validAddress()
+    if (!reset && !address) return
+    const active = address ? setConfiguredApiBaseUrl(address) : resetConfiguredApiBaseUrl()
+    if (authState && (active || window.location.origin) !== (serverBaseUrl || window.location.origin)) {
+      window.dispatchEvent(new Event('kitchen-session-expired'))
+      return
+    }
+    setServerBaseUrl(active)
+    changeServerDraft(active || window.location.origin)
+    setServerConnectionStatus(reset ? '已恢复默认地址。' : '地址已保存。')
     app.setReloadNonce((previous) => previous + 1)
   }
 
   const handleTestServerConnection = async () => {
-    const targetUrl = serverBaseUrlDraft.trim()
-    if (!isValidApiBaseUrl(targetUrl)) {
-      setServerConnectionStatus('地址格式不对，请填写 http:// 或 https:// 开头的服务器地址。')
-      return
-    }
-
+    const target = validAddress()
+    if (!target) return
+    testRequest.current?.abort()
+    const request = new AbortController()
+    testRequest.current = request
+    const timeout = window.setTimeout(() => request.abort(), 8000)
     setIsTestingServerConnection(true)
-    setServerConnectionStatus('正在测试服务器连接...')
-
+    setServerConnectionStatus(null)
     try {
-      const payload = await testApiServer(targetUrl)
-      setServerConnectionStatus(payload.status === 'ok' ? '连接成功，服务器可用。' : '服务器有响应，但状态不是 ok。')
+      await testApiServer(target, request.signal)
+      if (testRequest.current === request) {
+        setServerConnectionStatus(target === (serverBaseUrl || window.location.origin) ? '连接成功。' : '连接成功，保存后生效。')
+      }
     } catch (error) {
-      setServerConnectionStatus(error instanceof Error ? `连接失败：${error.message}` : '连接失败，请检查地址和穿透服务。')
+      if (testRequest.current !== request) return
+      if (request.signal.aborted) setServerConnectionStatus('连接超时，请确认手机和电脑在同一网络，后端已启动。')
+      else if (error instanceof SyntaxError) setServerConnectionStatus('响应格式不正确，请确认填写的是后端地址。')
+      else if (error instanceof TypeError) setServerConnectionStatus('连接失败，请检查网络、电脑 IP 和端口。')
+      else setServerConnectionStatus(error instanceof Error ? error.message : '连接失败。')
     } finally {
-      setIsTestingServerConnection(false)
+      window.clearTimeout(timeout)
+      if (testRequest.current === request) {
+        testRequest.current = null
+        setIsTestingServerConnection(false)
+      }
     }
   }
 
   return (
     <div className={`app-shell ${isCookingFlow ? 'app-shell-cooking' : 'app-shell-mobile'}`}>
       {app.notice && (
-        <div className="notice-banner">
+        <div className="notice-banner" role="status">
           <span>{app.notice}</span>
           <button className="ghost-button small-button" onClick={() => app.setNotice(null)}>
-            收起
+            关闭
           </button>
         </div>
       )}
@@ -572,6 +593,7 @@ function App() {
               timer={app.timer}
               voiceEnabled={app.voiceEnabled}
               voiceStatus={app.voiceStatus}
+              lastCommand={app.lastVoiceCommand}
               coachOpen={app.coachOpen}
               onOpenCoach={app.openCoach}
               onCloseCoach={app.closeCoach}
@@ -667,7 +689,9 @@ function App() {
               />
             ) : isSearchScreenOpen ? (
               <SearchHubScreen
-                recipesData={app.recipesData}
+                onBack={closeSearchScreen}
+                status={searchStatus}
+                recipesData={catalog}
                 searchQuery={app.searchQuery}
                 onSearchQueryChange={app.setSearchQuery}
                 recentSearches={recentSearches}
@@ -676,10 +700,8 @@ function App() {
                 onOpenRecipe={(recipeId) => {
                   saveRecentSearch(app.searchQuery)
                   setReturnToSearchAfterDetail(true)
-                  app.setSelectedRecipeId(recipeId)
-                  app.setScreen('discover')
                   setIsSearchScreenOpen(false)
-                  openHomeEntry('detail', recipeId)
+                  app.openPrep(catalog.find(recipe => recipe.id === recipeId) ?? recipeId)
                 }}
               />
             ) : (
@@ -687,7 +709,6 @@ function App() {
                 {activeTab === 'home' && (
                   <HomeScreen
                     recipesData={app.recipesData}
-                    searchQuery={app.searchQuery}
                     difficulty={app.difficulty as any}
                     timeLimit={app.timeLimit}
                     isRecipesLoading={app.isRecipesLoading}
@@ -702,7 +723,6 @@ function App() {
                     onToggleFavorite={toggleFavoriteRecipe}
                     onRetry={app.retryLoading}
                     onSelectRecipe={app.openPrep}
-                    onSearchQueryChange={app.setSearchQuery}
                     onDifficultyChange={app.setDifficulty as any}
                     onTimeLimitChange={app.setTimeLimit}
                     onSearchEntryClick={openSearchScreen}
@@ -725,6 +745,7 @@ function App() {
                 )}
                 {activeTab === 'profile' && (
                   <ProfileScreen
+                    onBrowse={()=>handleTabChange('home')}
                     isLoggedIn={isLoggedIn}
                     loginIdentifier={loginIdentifier}
                     loginPassword={loginPassword}
@@ -750,9 +771,9 @@ function App() {
                     onToggleRecipeVisibility={(recipeId, visibility) => {
                       void handleToggleRecipeVisibility(recipeId, visibility)
                     }}
-                    onServerBaseUrlDraftChange={setServerBaseUrlDraft}
-                    onSaveServerBaseUrl={handleSaveServerBaseUrl}
-                    onResetServerBaseUrl={handleResetServerBaseUrl}
+                    onServerBaseUrlDraftChange={changeServerDraft}
+                    onSaveServerBaseUrl={() => applyAddress(false)}
+                    onResetServerBaseUrl={() => applyAddress(true)}
                     onTestServerConnection={() => {
                       void handleTestServerConnection()
                     }}
@@ -778,6 +799,7 @@ function App() {
                       if(id==='create') return createMenu.current?.showModal()
                       handleTabChange(id==='favorites' ? 'profile' : id)
                       setProfileView(id==='favorites' && isLoggedIn ? 'favorites' : 'overview')
+                      if(id==='favorites' && !isLoggedIn) app.setNotice('登录后即可查看收藏。')
                     }}>
                     <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={path}/></svg>
                     {id!=='create' && label}
@@ -790,18 +812,6 @@ function App() {
                 <button onClick={()=>createMenu.current?.close()}>取消</button>
               </dialog>
             </>
-          ) : isSearchScreenOpen || isImportScreenOpen ? (
-            <div className="bottom-tab-bar bottom-tab-bar-search-return">
-              <button
-                className="bottom-tab-item bottom-tab-item-active"
-                onClick={isImportScreenOpen ? closeImportScreen : closeSearchScreen}
-              >
-                <span className="bottom-tab-icon" aria-hidden="true">
-                  ←
-                </span>
-                <span>返回首页</span>
-              </button>
-            </div>
           ) : null}
         </div>
       )}

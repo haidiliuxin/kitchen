@@ -13,6 +13,7 @@ type CookScreenProps = {
   currentStepIndex: number
   timer: CookingTimerControls
   voiceEnabled: boolean
+  lastCommand: string
   voiceStatus: VoiceStatus
   coachOpen: boolean
   menuOpen: boolean
@@ -182,7 +183,7 @@ export function CookScreen({
   currentStepIndex,
   timer,
   voiceEnabled,
-  voiceStatus,
+  voiceStatus, lastCommand,
   coachOpen, menuOpen, onMenu, onOpenCoach, onCloseCoach, prepPlan,
   wakeWords,
   liveCoachNote,
@@ -309,10 +310,6 @@ export function CookScreen({
                   segment={stepVideoSegment}
                   listening={voiceEnabled}
                 />
-                <button className="fc-ask-video" onClick={voiceEnabled ? onOpenCoach : onToggleVoice}
-                  disabled={!voiceEnabled && voiceStatus === 'unsupported'}>
-                  {voiceEnabled ? '问小白教练' : '开启语音呼叫'}
-                </button>
                 </>
               ) : playableStepMedia.kind === 'embed' ? (
                 <iframe
@@ -370,7 +367,15 @@ export function CookScreen({
         ) : <div className="fc-demo">{currentStep.demoFrames[offlineFrameIndex]}</div>}
       </section>
       <section className="cook-page-section fc-step">
-        <b>第 {currentStepIndex + 1} 步 / 共 {selectedRecipe.steps.length} 步</b>
+        <div className="fc-row fc-tools">
+          <b>第 {currentStepIndex + 1} 步 / 共 {selectedRecipe.steps.length} 步</b>
+          <button type="button" aria-pressed={voiceEnabled} disabled={voiceStatus === 'unsupported'} onClick={onToggleVoice}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg>
+            {voiceStatus==='loading'?'启动中':voiceEnabled?'聆听中':'开启语音'}
+          </button>
+          <button type="button" onClick={onOpenCoach}>问小白</button>
+        </div>
+        {voiceEnabled && <div className="voice-hint" role="status">{lastCommand ? '刚才识别到「'+lastCommand+'」' : '试试说“小白，下一步”'}</div>}
         <div className="fc-row">
           <h1>{currentStep.title}</h1>
           <button aria-label={playing ? '停止朗读' : '朗读步骤'} onClick={() => playing ? void stopSpeaking() : void speak(currentStep.title + '。' + currentStep.voiceover)}>
@@ -378,7 +383,7 @@ export function CookScreen({
           </button>
         </div>
         <p>{currentStep.instruction}</p>
-        {currentStep.durationMinutes > 0 && <span className="step-estimate">预计 {currentStep.durationMinutes} 分钟</span>}
+        {currentStep.durationMinutes > 0 && <button type="button" className="step-estimate" onClick={()=> timerActive ? setExpanded(true) : timer.start(suggestedMinutes*60,currentStep.title)}>{timerActive?'管理计时':'计时 '+suggestedMinutes+' 分钟'}</button>}
         <div className="fc-tip">{currentStep.sensoryCue || liveCoachNote}</div>
         <h2>{used.length ? '本步用料' : '整道菜用料'}</h2>
         <div className="fc-ingredients">
@@ -440,7 +445,8 @@ export function CookScreen({
         <div>
           <div className="fc-row"><h2>{coachOpen ? '小白教练' : '步骤与设置'}</h2><button aria-label="关闭" onClick={dismiss}>×</button></div>
           {coachOpen ? <>
-            <div className="fc-wave" aria-hidden="true">{Array.from({length: 35}, (_,i) => <i key={i} style={{ animationDelay: (-i * .13) + 's' }}/>)}</div>
+            <div className="voice-hint" role="status">{playing ? '正在朗读' : isAssistantLoading ? '正在思考' : voiceStatus === 'listening' ? '正在聆听' : voiceStatus === 'loading' ? '正在启动麦克风' : voiceStatus === 'unsupported' ? '当前设备请使用文字输入' : '麦克风已关闭 · 可直接打字'}</div>
+            {voiceStatus === 'listening' && !playing && !isAssistantLoading && <div className="fc-wave" aria-hidden="true">{Array.from({length: 35}, (_,i) => <i key={i} style={{ animationDelay: (-i * .13) + 's' }}/>)}</div>}
             <div className="fc-answer" aria-live="polite">
               <small>{question?.text}</small>
               <p>{answer || (isAssistantLoading ? '正在想办法…' : voiceEnabled ? '我在，请说。' : '想问点什么？')}</p>
@@ -448,7 +454,7 @@ export function CookScreen({
             {answer && <button onClick={() => playing ? void stopSpeaking() : void speak(answer)}>{playing ? '停止朗读' : '重新朗读'}</button>}
             {!question && <div className="fc-choices">{quickPrompts.slice(0,2).map(q => <button key={q} onClick={() => onPromptClick(q)}>{q}</button>)}</div>}
             <form onSubmit={e => { e.preventDefault(); onAssistantSubmit() }}>
-              <input placeholder="输入做菜问题" value={assistantInput} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={e => onAssistantInputChange(e.target.value)}/>
+              <input aria-label="向小白提问或发指令" placeholder="输入问题或指令" value={assistantInput} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={e => onAssistantInputChange(e.target.value)}/>
               <button disabled={!assistantInput.trim()} type="submit">发送</button>
             </form>
           </> : <>

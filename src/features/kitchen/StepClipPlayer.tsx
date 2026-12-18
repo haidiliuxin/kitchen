@@ -85,6 +85,7 @@ export function StepClipPlayer({
       <video
         ref={videoRef}
         className="step-video-player"
+        data-clip-start={fullVideo ? 0 : segment?.startSeconds}
         src={url}
         poster={poster}
         controls

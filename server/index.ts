@@ -484,7 +484,7 @@ app.get('/api/media/proxy', async (request, response) => {
   if (key && db.prepare('SELECT 1 FROM step_videos WHERE video_url=? AND credit_url=? LIMIT 1').get(rawUrl,referer)) {
     const file = await preparePlayback(key)
     if (file) {
-      response.sendFile(file)
+      response.sendFile(path.basename(file), {root:path.dirname(file)})
       return
     }
   }

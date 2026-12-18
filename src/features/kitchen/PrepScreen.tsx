@@ -72,7 +72,7 @@ export function PrepScreen({
           <div role="group" aria-label="用餐人数">
             <button aria-label="减少人数" disabled={servings <= 1} onClick={() => onServingsChange(servings - 1)}>−</button>
             <strong>{servings} 人份</strong>
-            <button aria-label="增加人数" disabled={servings >= 6} onClick={() => onServingsChange(servings + 1)}>＋</button>
+            <button aria-label="增加人数" disabled={servings >= 12} onClick={() => onServingsChange(servings + 1)}>＋</button>
           </div>
         </div>
         {isLoading && <small role="status">正在换算用量…</small>}

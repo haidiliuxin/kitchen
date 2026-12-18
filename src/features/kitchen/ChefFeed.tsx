@@ -287,7 +287,7 @@ export function ChefFeed({
       ) : (
         !items.length &&
         !error && (
-          <div className="chef-person">
+          <div className="chef-person quiet-card">
             <h2>
               {filter === 'following'
                 ? '还没有关注的动态'
@@ -295,6 +295,7 @@ export function ChefFeed({
                   ? '还没有点赞的作品'
                   : '这里还没有作品'}
             </h2>
+            {filter === 'all' && !author && <p>分享一道拿手菜，和厨友一起交流做法。</p>}
             <button onClick={filter === 'all' && !author ? (userId ? onPublish : onLogin) : () => visit()}>
               {filter === 'all' && !author ? '发布第一道菜' : '去广场看看'}
             </button>

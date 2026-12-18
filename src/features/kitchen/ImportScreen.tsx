@@ -107,9 +107,13 @@ export function ImportScreen({
       if (!controller.signal.aborted) onOpenGeneratedRecipe(recipe)
     } catch (error) {
       if (detailRequest.current !== controller) return
-      setDetailStatus(error instanceof TypeError || controller.signal.aborted
-        ? '暂时连不上后台，请检查网络后再打开详情。'
-        : error instanceof Error ? error.message : '无法打开菜谱，请稍后重试。')
+      setDetailStatus(
+        error instanceof TypeError || controller.signal.aborted
+          ? '暂时连不上后台，请检查网络后再打开详情。'
+          : error instanceof Error
+            ? error.message
+            : '无法打开菜谱，请稍后重试。',
+      )
     } finally {
       window.clearTimeout(timeout)
     }
@@ -120,16 +124,26 @@ export function ImportScreen({
       setGeneratedRecipes(result.importedRecipes)
       setStatusMessage(result.message)
       onImportCompleted()
-      setImportHistory((previous) => [
-        ...result.importedRecipes.map((item, index) => ({
-          id: `import-${item.id}-${Date.now()}-${index}`,
-          title: item.title,
-          source: item.sourceLabel,
-          time: '刚刚',
-          recipeId: item.recipeId ?? undefined,
-        })),
-        ...previous.filter(entry => !result.importedRecipes.some(item => item.recipeId && item.recipeId === entry.recipeId)),
-      ].slice(0, 20))
+      setImportHistory((previous) =>
+        [
+          ...result.importedRecipes.map((item, index) => ({
+            id: `import-${item.id}-${Date.now()}-${index}`,
+            title: item.title,
+            source: item.sourceLabel,
+            time: new Date().toLocaleString('zh-CN', {
+              month: 'numeric',
+              day: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            recipeId: item.recipeId ?? undefined,
+          })),
+          ...previous.filter(
+            (entry) =>
+              !result.importedRecipes.some((item) => item.recipeId && item.recipeId === entry.recipeId),
+          ),
+        ].slice(0, 20),
+      )
     },
     (reason) => {
       if (task) {
@@ -140,6 +154,14 @@ export function ImportScreen({
     },
   )
   const isAnalyzing = Boolean(task)
+  // Only advance on stages reported by the import service.
+  const stages =
+    task?.sourceType === 'video' ? ['读取链接', '解析视频', '整理步骤'] : ['读取图文', '整理步骤']
+  const stage = /整理|时间轴|保存菜谱/.test(message)
+    ? stages.length - 1
+    : stages.length === 3 && /字幕|转写|音轨|音频/.test(message)
+      ? 1
+      : 0
 
   const handleStartAnalyze = () => {
     if (!linkValue.trim()) {
@@ -169,25 +191,15 @@ export function ImportScreen({
       return null
     }
 
-
     return (
-      <div className="app-subpage-overlay">
-        <main className="mobile-page-stack app-subpage-sheet">
-          <section className="panel mobile-page-section import-hero-card ds-page-header ds-overlay-header">
-            <div className="import-topbar">
-              <button type="button" className="back-button ghost-button small-button" onClick={() => setSelectedPreview(null)}>
-                <span className="back-button-icon" aria-hidden="true">
-                  ←
-                </span>
-                <span>返回导入结果</span>
-              </button>
-            </div>
-
-            <span className="section-kicker">生成预览</span>
-            <h1>{selectedPreview.title}</h1>
-            <p className="import-hero-copy">先确认解析结果是否靠谱，再决定要不要继续进入完整菜谱详情。</p>
-          </section>
-
+      <div className="studio">
+        <main className="studio-body">
+          <header className="studio-heading">
+            <button aria-label="返回导入结果" onClick={() => setSelectedPreview(null)}>
+              ‹
+            </button>
+            <h1>菜谱预览</h1>
+          </header>
           <section className="panel mobile-page-section import-result-card ds-card-section">
             <div className="import-preview-stack">
               <article className="import-result-item ds-card ds-card-import">
@@ -205,7 +217,11 @@ export function ImportScreen({
 
               <article className="status-card ds-card ds-card-state">
                 <h3>{selectedPreview.recipeId ? '菜谱已保存' : '仅供预览'}</h3>
-                <p>{selectedPreview.recipeId ? '可以进入详情查看步骤，跟做前请核对原视频和用量。' : '暂时没有可打开的菜谱详情。'}</p>
+                <p>
+                  {selectedPreview.recipeId
+                    ? '可以进入详情查看步骤，跟做前请核对原视频和用量。'
+                    : '暂时没有可打开的菜谱详情。'}
+                </p>
               </article>
 
               {detailStatus && <p role="status">{detailStatus}</p>}
@@ -222,7 +238,11 @@ export function ImportScreen({
                 >
                   进入菜谱详情
                 </button>
-                <button type="button" className="ghost-button secondary-action-button" onClick={() => setSelectedPreview(null)}>
+                <button
+                  type="button"
+                  className="ghost-button secondary-action-button"
+                  onClick={() => setSelectedPreview(null)}
+                >
                   返回结果列表
                 </button>
               </div>
@@ -239,24 +259,22 @@ export function ImportScreen({
     }
 
     return (
-      <div className="app-subpage-overlay">
-        <main className="mobile-page-stack app-subpage-sheet">
-          <section className="panel mobile-page-section import-hero-card ds-page-header ds-overlay-header">
-            <div className="import-topbar">
-              <button type="button" className="back-button ghost-button small-button" onClick={() => setIsHistoryOpen(false)}>
-                <span className="back-button-icon" aria-hidden="true">
-                  ←
-                </span>
-                <span>返回导入页</span>
-              </button>
-            </div>
-
-            <span className="section-kicker">导入历史</span>
-            <h1>最近识别过的链接</h1>
-            <p className="import-hero-copy">这里会保留你最近导入过的链接结果，方便回看和继续完善。</p>
-          </section>
-
-          <section className="panel mobile-page-section import-history-card ds-card-section">
+      <div className="studio">
+        <main className="studio-body">
+          <header className="studio-heading">
+            <button aria-label="返回导入页" onClick={() => setIsHistoryOpen(false)}>
+              ‹
+            </button>
+            <h1>导入历史</h1>
+          </header>
+          <section>
+            {!importHistory.length && (
+              <div className="quiet-card">
+                <h2>还没有导入记录</h2>
+                <p>成功识别的菜谱会保存在这里。</p>
+                <button onClick={() => setIsHistoryOpen(false)}>去导入</button>
+              </div>
+            )}
             <div className="import-history-list">
               {detailStatus && <p role="status">{detailStatus}</p>}
               {importHistory.map((item) => (
@@ -264,15 +282,17 @@ export function ImportScreen({
                   <div>
                     <strong>{item.title}</strong>
                     <p>{item.source}</p>
-                    <span>{item.time}</span>
+                    <span>{item.time === '刚刚' ? '' : item.time}</span>
                   </div>
                   {item.recipeId ? (
-                    <button className="ghost-button small-button" type="button" onClick={() => void openDetail(item.recipeId!)}>
+                    <button
+                      className="ghost-button small-button"
+                      type="button"
+                      onClick={() => void openDetail(item.recipeId!)}
+                    >
                       查看结果
                     </button>
-                  ) : (
-                    <span>{item.time}</span>
-                  )}
+                  ) : null}
                 </article>
               ))}
             </div>
@@ -282,28 +302,39 @@ export function ImportScreen({
     )
   }
 
+  if (selectedPreview) return renderPreviewOverlay()
+  if (isHistoryOpen && !isAnalyzing && !failureDialog) return renderHistoryOverlay()
   return (
     <>
-      <main className="mobile-page-stack import-screen-shell">
-        <section className="panel mobile-page-section import-hero-card ds-page-header ds-task-header">
-          <div className="import-topbar">
-            <button className="back-button ghost-button small-button" onClick={onBack}>
-              <span className="back-button-icon" aria-hidden="true">
-                ←
-              </span>
-              <span>返回</span>
-            </button>
-          </div>
-
-          <span className="section-kicker">导入</span>
-          <h1>识别链接生成菜谱</h1>
-          <p className="import-hero-copy">粘贴视频或图文链接，系统会自动抽取步骤、食材和关键提示，整理成可跟做的菜谱。</p>
+      <main className="studio import-studio">
+        <header className="studio-heading">
+          <button aria-label="返回" onClick={onBack}>
+            ‹
+          </button>
+          <h1>导入菜谱</h1>
+          <button className="history-link" onClick={() => setIsHistoryOpen(true)}>
+            导入历史
+          </button>
+        </header>
+        <section className="link-intro">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2" />
+          </svg>
+          <h2>把收藏的链接变成菜谱</h2>
+          <p>小白会整理食材、用量和做法，带你一步步跟着做。</p>
         </section>
-
-        <section className="panel mobile-page-section import-form-card ds-card ds-card-task">
+        <section className="link-editor">
           <div className="import-type-row">
             <button
               type="button"
+              aria-pressed={importType === 'video'}
               className={`toggle-button ${importType === 'video' ? 'toggle-active' : ''}`}
               onClick={() => setImportType('video')}
             >
@@ -311,6 +342,7 @@ export function ImportScreen({
             </button>
             <button
               type="button"
+              aria-pressed={importType === 'document'}
               className={`toggle-button ${importType === 'document' ? 'toggle-active' : ''}`}
               onClick={() => setImportType('document')}
             >
@@ -318,13 +350,25 @@ export function ImportScreen({
             </button>
           </div>
 
-          <label className="search-field import-link-field">
+          <label className="link-field">
             <span>粘贴{sourceLabel}</span>
-            <textarea value={linkValue} onChange={(event) => setLinkValue(event.target.value)} placeholder={placeholder} />
+            <textarea
+              rows={4}
+              value={linkValue}
+              onChange={(event) => {
+                setLinkValue(event.target.value)
+                setValidationMessage('')
+              }}
+              placeholder={placeholder}
+            />
           </label>
 
           <div className="import-actions">
-            <button className="primary-button" onClick={() => void handleStartAnalyze()} disabled={isAnalyzing}>
+            <button
+              className="primary-button"
+              onClick={() => void handleStartAnalyze()}
+              disabled={isAnalyzing}
+            >
               {isAnalyzing ? '识别中...' : '开始识别'}
             </button>
             <button className="ghost-button secondary-action-button" onClick={handleReset}>
@@ -334,45 +378,9 @@ export function ImportScreen({
           {(validationMessage || statusMessage) && <p role="status">{validationMessage || statusMessage}</p>}
         </section>
 
-        <section className="panel mobile-page-section import-entry-card ds-card-section">
-          <div className="section-heading compact-heading">
-            <div>
-              <span className="section-kicker">更多功能</span>
-              <h3>继续进入其他入口</h3>
-            </div>
-          </div>
-
-          <button type="button" className="home-import-entry import-history-entry" onClick={() => setIsHistoryOpen(true)}>
-            <span className="home-import-entry-icon" aria-hidden="true">
-              →
-            </span>
-            <span>查看导入历史</span>
-          </button>
-        </section>
-
-        <section className="panel mobile-page-section import-tips-card ds-card ds-card-detail-info">
-          <div className="section-heading compact-heading">
-            <div>
-              <span className="section-kicker">识别说明</span>
-              <h3>当前支持的导入内容</h3>
-            </div>
-          </div>
-          <ul className="info-list">
-            <li>视频链接会优先提取字幕、音频转写和页面正文。</li>
-            <li>图文链接会抽取标题、正文、食材和步骤信息。</li>
-            <li>识别完成后会直接生成可进入详情页的菜谱结果。</li>
-          </ul>
-        </section>
-
-        <section className="panel mobile-page-section import-result-card ds-card-section">
-          <div className="section-heading compact-heading">
-            <div>
-              <span className="section-kicker">识别结果</span>
-              <h3>{generatedRecipes.length > 0 ? '生成的菜谱结果' : '等待链接解析'}</h3>
-            </div>
-          </div>
-
-          {generatedRecipes.length > 0 ? (
+        {generatedRecipes.length > 0 && (
+          <section className="import-result-card">
+            <h2>识别结果</h2>
             <div className="import-result-list">
               {detailStatus && <p role="status">{detailStatus}</p>}
               {generatedRecipes.map((item) => (
@@ -388,7 +396,11 @@ export function ImportScreen({
                     ))}
                   </div>
                   <div className="import-result-actions">
-                    <button className="primary-button small-button" type="button" onClick={() => setSelectedPreview(item)}>
+                    <button
+                      className="primary-button small-button"
+                      type="button"
+                      onClick={() => setSelectedPreview(item)}
+                    >
                       查看预览
                     </button>
                     <button
@@ -407,22 +419,36 @@ export function ImportScreen({
                 </article>
               ))}
             </div>
-          ) : (
-            <div className="empty-state ds-card ds-card-state">
-              <h3>还没有识别内容</h3>
-              <p>先粘贴一个链接，这里会展示解析出来的菜谱结果，并能继续进入详情页。</p>
-            </div>
-          )}
-        </section>
-
+          </section>
+        )}
+        <details className="link-guide">
+          <summary>哪些链接可以导入？</summary>
+          <p>视频需要可读取的字幕或音频。图文菜谱需要公开可访问的正文。仅登录后可见的内容可能无法识别。</p>
+        </details>
         {isAnalyzing ? (
           <div className="import-progress-overlay" role="status" aria-live="polite" aria-label="识别状态">
             <div className="import-progress-dialog">
-              <span className="section-kicker">识别状态</span>
-              <h3>正在处理导入内容</h3>
-              <strong className="import-progress-number" aria-live="off">已等待 {seconds} 秒</strong>
+              <h3>小白正在整理菜谱</h3>
+              {!/中断|重连/.test(message) && (
+                <ol className="import-stages">
+                  {stages.map((name, index) => (
+                    <li
+                      key={name}
+                      aria-current={stage === index ? 'step' : undefined}
+                      className={index < stage ? 'complete' : ''}
+                    >
+                      {name}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <strong className="import-progress-number" aria-live="off">
+                已等待 {seconds} 秒
+              </strong>
               <p className="import-progress-copy">{message}</p>
-              <button className="ghost-button" type="button" onClick={onBack}>返回首页，稍后再看</button>
+              <button className="ghost-button" type="button" onClick={onBack}>
+                稍后再看
+              </button>
               <p className="import-progress-copy">再次打开导入页可查看进度和结果。</p>
             </div>
           </div>
@@ -431,7 +457,6 @@ export function ImportScreen({
         {failureDialog ? (
           <div className="import-progress-overlay" role="alertdialog" aria-modal="true" aria-label="导入失败">
             <div className="import-progress-dialog import-failure-dialog">
-              <span className="section-kicker">识别失败</span>
               <h3>{failureDialog.title}</h3>
               <p className="import-progress-copy">{failureDialog.message}</p>
               <div className="import-failure-actions">
@@ -445,7 +470,11 @@ export function ImportScreen({
                 >
                   重新识别
                 </button>
-                <button type="button" className="ghost-button secondary-action-button" onClick={() => setFailureDialog(null)}>
+                <button
+                  type="button"
+                  className="ghost-button secondary-action-button"
+                  onClick={() => setFailureDialog(null)}
+                >
                   先返回修改
                 </button>
               </div>
@@ -453,9 +482,6 @@ export function ImportScreen({
           </div>
         ) : null}
       </main>
-
-      {renderHistoryOverlay()}
-      {renderPreviewOverlay()}
     </>
   )
 }

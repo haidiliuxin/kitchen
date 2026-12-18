@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const jobs = new Map<string, Promise<string | undefined>>()
@@ -16,13 +17,28 @@ export function playbackKey(media: URL, referer: string) {
 }
 
 export async function preparePlayback(key: string) {
-  const file = path.resolve('data/playback',key+'.mp4')
+  const file = path.resolve('data/playback', key + '.mp4')
   if (existsSync(file)) return file
-  const python = path.resolve('tools/whisper-service/.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python')
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url))
+  const root = path.dirname(moduleDir)
+  const service = path.resolve(
+    path.basename(root) === 'server-dist' ? path.dirname(root) : root,
+    'tools/whisper-service',
+  )
+  const python = path.resolve(
+    service,
+    '.venv',
+    process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python',
+  )
   if (!existsSync(python)) return
   if (!jobs.has(key) && jobs.size < 2) {
-    jobs.set(key,run(python,['tools/whisper-service/prepare_playback.py',key],{windowsHide:true,timeout:170000})
-      .then(()=>file).catch(()=>undefined).finally(()=>jobs.delete(key)))
+    jobs.set(
+      key,
+      run(python, [path.join(service, 'prepare_playback.py'), key], { windowsHide: true, timeout: 170000 })
+        .then(() => file)
+        .catch(() => undefined)
+        .finally(() => jobs.delete(key)),
+    )
   }
   return jobs.get(key)
 }

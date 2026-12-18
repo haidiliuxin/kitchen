@@ -1,12 +1,11 @@
 import { useCookingTimer } from './useCookingTimer.js'
 import { maxTimerSeconds } from './timerCommand.js'
-import { extractWakeRequest, parseCommand, playbackRequest } from './voiceCommand'
+import { extractWakeRequest, numberedJump, parseCommand, playbackRequest } from './voiceCommand'
 import { Capacitor } from '@capacitor/core'
 import { SpeechRecognition } from '@capacitor-community/speech-recognition'
 import {
   startTransition,
   useCallback,
-  useDeferredValue,
   useEffect,
   useEffectEvent,
   useRef,
@@ -56,7 +55,7 @@ type SpeechRecognitionLike = {
   lang: string
   onresult: ((event: SpeechRecognitionEventLike) => void) | null
   onend: (() => void) | null
-  onerror: (() => void) | null
+  onerror: ((event: {error:string}) => void) | null
   start: () => void
   stop: () => void
 }
@@ -115,7 +114,7 @@ export function useKitchenApp() {
   const nativeRecognitionActiveRef = useRef(false)
   const nativeRecognitionRestartTimerRef = useRef<number | null>(null)
   const lastNativeTranscriptRef = useRef({ text: '', at: 0 })
-  const deferredQuery = useDeferredValue(searchQuery)
+
 
   // Import detail is independent of the home feed's search and duration filters.
   const findRecipe = (id: string | null) =>
@@ -202,7 +201,6 @@ export function useKitchenApp() {
 
       try {
         const nextRecipes = await fetchRecipes({
-          query: deferredQuery,
           difficulty,
           timeLimit,
         })
@@ -219,7 +217,9 @@ export function useKitchenApp() {
 
         setRecipesData([])
         setRecipesError(
-          error instanceof Error ? error.message : '菜谱加载失败，请稍后再试。',
+          error instanceof TypeError
+              ? '连不上服务器，请检查网络，或在「我的 → 后端地址」中测试连接。'
+              : error instanceof Error ? error.message : '菜谱加载失败，请稍后再试。',
         )
       } finally {
         if (!cancelled) {
@@ -233,7 +233,7 @@ export function useKitchenApp() {
     return () => {
       cancelled = true
     }
-  }, [deferredQuery, difficulty, reloadNonce, timeLimit])
+  }, [difficulty, reloadNonce, timeLimit])
 
   useEffect(() => {
     let cancelled = false
@@ -360,19 +360,43 @@ export function useKitchenApp() {
     }
   }
   const handleVoiceCommand = (transcript: string): boolean => {
-    const command = parseCommand(transcript, wakeWords)
+    const command = parseCommand(transcript, wakeWords, timer.state === 'paused')
     if (!command || !selectedRecipe || !currentStep) return false
-    setLastVoiceCommand(transcript)
     if (coachOpen || speechActive() || isAssistantLoading) closeCoach()
     setMenuOpen(false)
     setNotice(null)
     switch (command.kind) {
+      case 'clarifyStep':
+        setNotice(`没听清步骤编号。这道菜共 ${selectedRecipe.steps.length} 步，请再说一次。`)
+        break
       case 'silence': break
+      case 'videoPause':
+      case 'videoPlay':
+      case 'videoReplay': {
+        const video = stepVideo()
+        if (!video) setNotice('这一步没有可播放的视频。')
+        else if (command.kind === 'videoPause') video.pause()
+        else {
+          if (command.kind === 'videoReplay') video.currentTime = Number(video.dataset.clipStart || 0)
+          void video.play().catch(() => setNotice('请点视频上的播放按钮。'))
+        }
+        break
+      }
+      case 'remaining': {
+        const minutes = Math.floor(timer.secondsLeft / 60)
+        const remaining = (minutes ? minutes + '分' : '') + timer.secondsLeft % 60 + '秒'
+        const message = timer.state === 'running' ? '还剩' + remaining :
+          timer.state === 'paused' ? '计时已暂停，还剩' + remaining : '目前没有计时。'
+        setNotice(message)
+        void speak(message)
+        break
+      }
+      case 'last':
       case 'next':
       case 'back':
       case 'step': {
-        const index = command.kind === 'step' ? command.index : currentStepIndex + (command.kind === 'next' ? 1 : -1)
-        if (!selectedRecipe.steps[index]) setNotice('没有这个步骤，请检查步骤编号。')
+        const index = command.kind === 'last' ? selectedRecipe.steps.length - 1 : command.kind === 'step' ? command.index : currentStepIndex + (command.kind === 'next' ? 1 : -1)
+        if (!selectedRecipe.steps[index]) setNotice(`这道菜共 ${selectedRecipe.steps.length} 步，请说出范围内的步骤编号。`)
         else if (index !== currentStepIndex) jumpToStep(index)
         break
       }
@@ -380,10 +404,12 @@ export function useKitchenApp() {
         void speak(currentStep.title + '。' + currentStep.voiceover)
         break
       case 'cancel':
-        timer.cancel()
+        if (timer.state === 'idle') setNotice('目前没有计时。')
+        else timer.cancel()
         break
       case 'pause':
-        timer.pause()
+        if (timer.state !== 'running') setNotice('目前没有正在运行的计时。')
+        else timer.pause()
         break
       case 'resume':
         if (timer.state === 'paused') timer.resume()
@@ -414,17 +440,21 @@ export function useKitchenApp() {
     const request = extractWakeRequest(transcript, wakeWords)
     const text = request ?? transcript.trim()
     if (!text || screen !== 'cook' || !voiceEnabled) return
+    const jump = numberedJump(text)
     const video = stepVideo()
     if (video && !video.paused) {
-      if (!request) return
+      if (!request && !jump && parseCommand(text, wakeWords)?.kind !== 'videoPause') return
       video.pause()
     }
-    if (handleVoiceCommand(text)) return
+    if (handleVoiceCommand(text)) {
+      setLastVoiceCommand(jump ? `跳到第 ${jump.index + 1} 步` : text)
+      return
+    }
     if (coachOpen && /^(退出|关闭|退下|再见|谢谢)(小白教练)?$/.test(text)) {
       closeCoach()
       return
     }
-    const wake = wakeWords.find(word => text.startsWith(word))
+    const wake = wakeWords.find(word => text.startsWith(word)) ?? (request?.startsWith('小白') ? '小白' : undefined)
     let question = text
     if (wake) {
       question = text.slice(wake.length).replace(/^[，。！、,.!\s]+/, '')
@@ -469,7 +499,12 @@ export function useKitchenApp() {
         recognition.start()
       }
     }
-    recognition.onerror = () => {}
+    recognition.onerror = (event) => {
+      if (isDisposed || !['not-allowed','service-not-allowed','audio-capture'].includes(event.error)) return
+      isDisposed = true
+      setVoiceEnabled(false)
+      setNotice('请检查麦克风权限或设备，然后重新开启语音。')
+    }
 
     recognitionRef.current = recognition
     recognition.start()
@@ -677,7 +712,6 @@ export function useKitchenApp() {
       }),
       OfflineSpeech.addListener('transcript', ({ text }) => {
         if (disposed) return
-        setLastVoiceCommand(text)
         void handleSpokenInput(text)
       }),
       OfflineSpeech.addListener('failure', ({ message }) => fail(message)),
@@ -701,6 +735,7 @@ export function useKitchenApp() {
     }
   }, [screen, voiceEnabled])
   const toggleVoice = async () => {
+    setLastVoiceCommand('')
     if (offlineAndroid) {
       if (voiceEnabled) {
         setVoiceEnabled(false)

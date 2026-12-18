@@ -6,7 +6,6 @@ import type { TimeLimit } from './shared.js'
 
 type HomeScreenProps = {
   recipesData: Recipe[]
-  searchQuery: string
   difficulty: (typeof difficultyOptions)[number]
   timeLimit: TimeLimit
   isRecipesLoading: boolean
@@ -25,7 +24,6 @@ type HomeScreenProps = {
   onToggleFavorite: (recipeId: string) => void
   onRetry: () => void
   onSelectRecipe: (recipeId: string) => void
-  onSearchQueryChange: (value: string) => void
   onDifficultyChange: (value: (typeof difficultyOptions)[number]) => void
   onTimeLimitChange: (value: TimeLimit) => void
   onSearchEntryClick: () => void
@@ -37,6 +35,7 @@ type HomeSubpage = 'history' | null
 
 
 export function HomeScreen(props: HomeScreenProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [homeSubpage, setHomeSubpage] = useState<HomeSubpage>(null)
   const recentHistoryItems = props.history.reduce<Array<{ entry: CookingHistoryEntry; recipe: Recipe }>>((items, entry) => {
     if (items.some((item) => item.entry.recipeId === entry.recipeId)) {
@@ -131,19 +130,20 @@ export function HomeScreen(props: HomeScreenProps) {
   return (
     <main className="dish-feed">
       <header className="feed-nav">
-        <h1>发现</h1>
+        <h1><svg aria-hidden="true" width="29" height="29" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M7 20C0 19 1 8 9 9c2-8 13-8 15 0 8-1 9 10 1 11v7H7zM8 23h16M13 14v2m6-2v2"/></svg>小白下厨</h1>
         <button onClick={props.onFollowing}>关注</button>
         <button onClick={() => openHomeSubpage('history')}>最近做过</button>
         <button className="feed-search" onClick={props.onSearchEntryClick} aria-label="搜索菜谱">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         </button>
       </header>
+      <div className="filter-strip">
       <div className="quick-filters">
         {([['全部','全部','全部'],['15 分钟内','全部',15],['新手友好','零失败','全部'],['周末进阶','周末进阶','全部']] as const).map(([label,d,t]) =>
           <button key={label} aria-pressed={props.difficulty===d && props.timeLimit===t} onClick={()=>{props.onDifficultyChange(d);props.onTimeLimitChange(t)}}>{label}</button>)}
       </div>
-      <details className="fine-filter"><summary>筛选{props.difficulty!=='全部' && ' · '+props.difficulty}{props.timeLimit!=='全部' && ' · '+props.timeLimit+' 分钟内'}</summary>
-      <div className="feed-filters">
+      <button type="button" className="fine-toggle" aria-label="筛选菜谱" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(!filtersOpen)}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></button>
+      {filtersOpen && <div className="feed-filters">
         <select aria-label="难度" value={props.difficulty} onChange={e => props.onDifficultyChange(difficultyOptions[e.target.selectedIndex])}>
           {difficultyOptions.map(v => <option key={v} value={v}>{v === '全部' ? '全部难度' : v}</option>)}
         </select>
@@ -153,7 +153,8 @@ export function HomeScreen(props: HomeScreenProps) {
         {(props.difficulty !== '全部' || props.timeLimit !== '全部') &&
           <button onClick={() => { props.onDifficultyChange('全部'); props.onTimeLimitChange('全部') }}>重置</button>}
       </div>
-      </details>
+      }
+      </div>
       {ongoingRecipe && props.ongoingCookingSession && (
         <button className="feed-resume" onClick={() => props.onResumeCooking(ongoingRecipe.id, props.ongoingCookingSession!.stepIndex)}>
           继续做 · {ongoingRecipe.title}　 第 {props.ongoingCookingSession.stepIndex + 1} 步 ›
@@ -169,16 +170,13 @@ export function HomeScreen(props: HomeScreenProps) {
             </button>
           </div>
         ) : props.isRecipesLoading && props.recipesData.length === 0 ? (
-          <div className="status-card ds-card ds-card-state">
-            <h3>正在连接菜谱服务</h3>
-            <p>请稍等，正在从数据库加载菜谱。</p>
-          </div>
+          <div className="dish-loading" role="status" aria-label="正在加载菜谱"><i/><i/><i/></div>
         ) : (
           <div className="feed-grid">
-            {props.recipesData.length > 0 ? props.recipesData.map(recipe => {
+            {props.recipesData.length > 0 ? props.recipesData.map((recipe,index) => {
               const saved = props.favoriteRecipeIds.includes(recipe.id)
               return (
-                <article className="feed-item" key={recipe.id}>
+                <article className={index===0?"feed-item featured-dish":"feed-item"} key={recipe.id}>
                   <button className="feed-open" onClick={() => props.onSelectRecipe(recipe.id)}>
                     <span className="feed-photo" aria-hidden="true">
                       <span style={{ backgroundPosition: coverPosition(recipe.title) }} />
