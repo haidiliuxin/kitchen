@@ -1,22 +1,22 @@
 :root {
-  --bg: #f8efe3;
-  --text: #5f4a36;
-  --text-strong: #2f241b;
-  --muted: #7d6751;
-  --muted-strong: #5f4a36;
-  --accent: #f06423;
-  --accent-strong: #ff8a3d;
-  --accent-deep: #c34a16;
-  --surface: #fffaf4;
+  --bg: #e8f2eb;
+  --text: #215746;
+  --text-strong: #192e26;
+  --muted: #215746;
+  --muted-strong: #215746;
+  --accent: #215746;
+  --accent-strong: #297258;
+  --accent-deep: #215746;
+  --surface: #f6faf7;
   --surface-strong: #ffffff;
-  --surface-soft: #fff4e8;
-  --line-soft: rgba(122, 83, 52, 0.1);
-  --line-strong: rgba(240, 100, 35, 0.22);
+  --surface-soft: #e8f2eb;
+  --line-soft: rgba(33,87,70,0.1);
+  --line-strong: rgba(33,87,70,0.22);
   --radius-card: 16px;
   --radius-control: 16px;
-  --shadow-soft: 0 10px 28px rgba(94, 63, 39, 0.08);
-  --shadow-control: 0 8px 18px rgba(94, 63, 39, 0.1);
-  --shadow-primary: 0 12px 20px rgba(240, 100, 35, 0.2);
+  --shadow-soft: 0 10px 28px rgba(33,87,70,0.08);
+  --shadow-control: 0 8px 18px rgba(33,87,70,0.1);
+  --shadow-primary: 0 12px 20px rgba(33,87,70,0.2);
   --heading:
     'STZhongsong', 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', serif;
   --body:
@@ -25,9 +25,9 @@
 
   color: var(--text);
   background:
-    radial-gradient(circle at top left, rgba(251, 146, 60, 0.14), transparent 24%),
-    radial-gradient(circle at right center, rgba(245, 158, 11, 0.12), transparent 20%),
-    linear-gradient(180deg, #fff9f2 0%, #f8efe3 100%);
+    radial-gradient(circle at top left, rgba(41,114,88,0.14), transparent 24%),
+    radial-gradient(circle at right center, rgba(33,87,70,0.12), transparent 20%),
+    linear-gradient(180deg, #f6faf7 0%, #e8f2eb 100%);
   font: 16px/1.6 var(--body);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -48,9 +48,9 @@ body {
   min-width: 320px;
   min-height: 100vh;
   background:
-    radial-gradient(circle at top left, rgba(251, 146, 60, 0.14), transparent 24%),
-    radial-gradient(circle at right center, rgba(245, 158, 11, 0.12), transparent 20%),
-    linear-gradient(180deg, #fff9f2 0%, #f8efe3 100%);
+    radial-gradient(circle at top left, rgba(41,114,88,0.14), transparent 24%),
+    radial-gradient(circle at right center, rgba(33,87,70,0.12), transparent 20%),
+    linear-gradient(180deg, #f6faf7 0%, #e8f2eb 100%);
 }
 
 body::before {

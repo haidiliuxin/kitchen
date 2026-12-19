@@ -9,7 +9,8 @@ const notificationId = 34201
 const channelId = 'kitchen-timer'
 const android = Capacitor.getPlatform() === 'android'
 
-type CookingTimer = { label: string; durationMs?: number } & (
+type ReturnPoint = {recipeId:string;title:string;stepIndex:number}
+type CookingTimer = { target?:ReturnPoint; label: string; durationMs?: number } & (
   | { state: 'running'; endsAt: number; nativeScheduled: boolean }
   | { state: 'paused'; remainingMs: number }
   | { state: 'finished' }
@@ -48,7 +49,7 @@ function playAlarm(audio: AudioContext | null) {
   }
 }
 
-export function useCookingTimer(onFinished: (label: string) => void) {
+export function useCookingTimer(onFinished: (label: string) => void, position?: ReturnPoint) {
   const [timer, setTimer] = useState(readTimer)
   const [now, setNow] = useState(Date.now)
   const [lockScreenMessage, setLockScreenMessage] = useState('')
@@ -66,6 +67,13 @@ export function useCookingTimer(onFinished: (label: string) => void) {
       // Keep the active timer usable even if it cannot be persisted.
     }
   }
+
+  const rememberStep = useEffectEvent(() => {
+    const active=current.current
+    if(position && active?.target?.recipeId===position.recipeId && active.target.stepIndex!==position.stepIndex)
+      save({...active,target:position})
+  })
+  useEffect(()=>{rememberStep()},[position?.recipeId,position?.stepIndex])
 
   const unlockAudio = () => {
     try {
@@ -125,11 +133,11 @@ export function useCookingTimer(onFinished: (label: string) => void) {
     })
   }
 
-  const activate = (remainingMs: number, label: string, durationMs = remainingMs) => {
+  const activate = (remainingMs: number, label: string, durationMs = remainingMs, target = position) => {
     unlockAudio()
     const startedAt = Date.now()
     const endsAt = startedAt + remainingMs
-    save({ state: 'running', label, durationMs, endsAt, nativeScheduled: false })
+    save({ state: 'running', target, label, durationMs, endsAt, nativeScheduled: false })
     setNow(startedAt)
     setLockScreenMessage('')
     syncAlarm(endsAt, true)
@@ -144,21 +152,21 @@ export function useCookingTimer(onFinished: (label: string) => void) {
     if (active?.state !== 'running') return
     const remainingMs = active.endsAt - Date.now()
     if (remainingMs <= 0) return
-    save({ state: 'paused', label: active.label, durationMs: active.durationMs, remainingMs })
+    save({ state: 'paused', target:active.target, label: active.label, durationMs: active.durationMs, remainingMs })
     setLockScreenMessage('')
     syncAlarm()
   }
 
   const resume = () => {
     const paused = current.current
-    if (paused?.state === 'paused') activate(paused.remainingMs, paused.label, paused.durationMs)
+    if (paused?.state === 'paused') activate(paused.remainingMs, paused.label, paused.durationMs, paused.target)
   }
 
   const reset = () => {
     const active = current.current
     if (!active || active.state === 'finished') return
     const remainingMs = active.durationMs ?? 60000
-    save({ state: 'paused', label: active.label, durationMs: remainingMs, remainingMs })
+    save({ state: 'paused', target:active.target, label: active.label, durationMs: remainingMs, remainingMs })
     setLockScreenMessage('')
     syncAlarm()
   }
@@ -193,7 +201,7 @@ export function useCookingTimer(onFinished: (label: string) => void) {
     setNow(latest)
     if (latest < active.endsAt) return
 
-    save({ state: 'finished', label: active.label })
+    save({ state: 'finished', target:active.target, label: active.label })
     setLockScreenMessage('')
     if (!active.nativeScheduled) playAlarm(audio.current)
     onFinished(active.label)
@@ -246,6 +254,7 @@ export function useCookingTimer(onFinished: (label: string) => void) {
     : timer?.state === 'paused' ? timer.remainingMs : 0
   return {
     state: timer?.state ?? 'idle',
+    target:timer?.target,
     label: timer?.label,
     secondsLeft: Math.ceil(remainingMs / 1000),
     lockScreenMessage,

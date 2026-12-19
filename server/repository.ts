@@ -27,6 +27,7 @@ type RecipeRow = {
   palette_end: string
   visibility: RecipeVisibility
   source_type: RecipeSourceType
+  publisher_name: string | null
   owner_user_id: string | null
 }
 
@@ -211,6 +212,7 @@ function assembleRecipe(db: DatabaseSync, row: RecipeRow): Recipe {
     visibility: row.visibility,
     sourceType: row.source_type,
     ownerUserId: row.owner_user_id,
+    publisherName: row.publisher_name,
   }
 }
 
@@ -277,7 +279,8 @@ export function listRecipes(
         palette_end,
         visibility,
         source_type,
-        owner_user_id
+        owner_user_id,
+        (SELECT display_name FROM users WHERE users.id = recipes.owner_user_id) AS publisher_name
       FROM recipes
       ${userVisibilityWhereClause()}
       ORDER BY duration ASC, title ASC
@@ -309,7 +312,8 @@ export function getRecipeById(
         palette_end,
         visibility,
         source_type,
-        owner_user_id
+        owner_user_id,
+        (SELECT display_name FROM users WHERE users.id = recipes.owner_user_id) AS publisher_name
       FROM recipes
       WHERE id = ?
         AND (
@@ -415,11 +419,19 @@ export function saveImportedRecipe(
   visibility: RecipeVisibility = 'private',
   sourceType: RecipeSourceType = 'imported',
   receipt?: { id: string; requestKey: string; result: ImportAnalyzeResponse },
+  editing = false,
 ): Recipe {
   db.exec('BEGIN')
 
   try {
-    db.prepare(`
+    if(editing){
+      const changed=db.prepare("UPDATE recipes SET title=?, description=?, servings=?, duration=?, visibility='private' WHERE id=? AND owner_user_id=? AND source_type IN ('user','imported')")
+        .run(recipe.title,recipe.description,recipe.servings,recipe.duration,recipe.id,ownerUserId??null)
+      if(!changed.changes) throw new Error('仅作者可编辑菜谱')
+      db.prepare('DELETE FROM recipe_reviews WHERE recipe_id=?').run(recipe.id)
+      for(const table of ['recipe_tags','recipe_search_tokens','recipe_tools','ingredients','substitutions','rescue_tips','steps'])
+        db.prepare('DELETE FROM '+table+' WHERE recipe_id=?').run(recipe.id)
+    } else db.prepare(`
       INSERT INTO recipes (
         id,
         title,
@@ -604,6 +616,7 @@ export function saveImportedRecipe(
       visibility,
       sourceType,
       ownerUserId: ownerUserId ?? null,
+      publisherName: ownerUserId ? (db.prepare('SELECT display_name FROM users WHERE id=?').get(ownerUserId)?.display_name as string | undefined) : null,
     }
   } catch (error) {
     db.exec('ROLLBACK')

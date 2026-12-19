@@ -1,3 +1,4 @@
+import { decodeAction, isActionCandidate, type Action } from '../../cookingTools.js'
 import { useCookingTimer } from './useCookingTimer.js'
 import { maxTimerSeconds } from './timerCommand.js'
 import { extractWakeRequest, numberedJump, parseCommand, playbackRequest } from './voiceCommand'
@@ -12,7 +13,7 @@ import {
   useState,
 } from 'react'
 import {
-  askAssistant,
+  askAssistant, requestJson,
   fetchPrepPlan,
   fetchHistory,
   fetchRecommendations,
@@ -76,6 +77,7 @@ export function useKitchenApp() {
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [importedDetail, setImportedDetail] = useState<Recipe | null>(null)
   const [recipesData, setRecipesData] = useState<Recipe[]>([])
+  const [refreshing,setRefreshing] = useState(false)
   const [recommendations, setRecommendations] = useState<Recipe[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [difficulty, setDifficulty] = useState<'全部' | Difficulty>('全部')
@@ -273,12 +275,12 @@ export function useKitchenApp() {
   }, [reloadNonce])
 
   const timer = useCookingTimer(label => {
-    setNotice(label + '：计时结束，请检查锅里的状态。')
+    if(screen==='cook'||!timer.target)setNotice(label + '：计时结束，请检查锅里的状态。')
     if (!document.hidden) {
       navigator.vibrate?.([250, 120, 250])
       void speak('时间到啦，看看锅里吧。')
     }
-  })
+  },screen==='cook'&&selectedRecipe?{recipeId:selectedRecipe.id,title:selectedRecipe.title,stepIndex:currentStepIndex}:undefined)
   useEffect(() => {
     if (screen !== 'cook') {
       setMenuOpen(false)
@@ -306,6 +308,7 @@ export function useKitchenApp() {
 
   const closeCoach = useCallback(() => {
     pendingReply.current?.abort()
+    setIsAssistantLoading(false)
     setCoachOpen(false)
     setAssistantInput('')
     void stopSpeaking()
@@ -334,13 +337,30 @@ export function useKitchenApp() {
     pendingReply.current?.abort()
     const controller = new AbortController()
     pendingReply.current = controller
-    const queue = readAloud ? createSpeechQueue() : null
-    if (!queue) void stopSpeaking()
+    void stopSpeaking()
+    let queue: ReturnType<typeof createSpeechQueue> | null = null
 
     setMessages((previous) => [...previous, createMessage('user', safeQuestion)].slice(-10))
     setIsAssistantLoading(true)
 
     try {
+      if (isActionCandidate(safeQuestion)) {
+        const result = await requestJson<{action:unknown}>('/api/assistant/action', {
+          method:'POST', signal:controller.signal,
+          body:JSON.stringify({text:safeQuestion,page:stepIndex+1,count:selectedRecipe.steps.length,timer:timer.state}),
+        }).catch(()=>null)
+        if (controller.signal.aborted || pendingReply.current !== controller) return
+        const action = decodeAction(result?.action, selectedRecipe.steps.length)
+        if (action) {
+          executeAction(action)
+          return
+        }
+        if (/翻到|跳到|跳转|上一页|下一页|翻页|切换到/.test(safeQuestion)) {
+          setMessages(previous=>[...previous,createMessage('assistant','还没有切换步骤。请说“上一页”或“跳到第三页”。')])
+          return
+        }
+      }
+      queue = readAloud ? createSpeechQueue() : null
       const message = createMessage('assistant', '')
       let text = ''
       await askAssistant(recipeId, stepIndex, safeQuestion, delta => {
@@ -361,11 +381,28 @@ export function useKitchenApp() {
   }
   const handleVoiceCommand = (transcript: string): boolean => {
     const command = parseCommand(transcript, wakeWords, timer.state === 'paused')
+    return command ? executeAction(command) : false
+  }
+  const executeAction = (command: Action | NonNullable<ReturnType<typeof parseCommand>>): boolean => {
     if (!command || !selectedRecipe || !currentStep) return false
-    if (coachOpen || speechActive() || isAssistantLoading) closeCoach()
+    closeCoach()
     setMenuOpen(false)
     setNotice(null)
     switch (command.kind) {
+      case 'menu': setMenuOpen(true); break
+      case 'reset':
+        if (timer.state === 'idle') setNotice('目前没有计时。')
+        else timer.reset()
+        break
+      case 'close':
+      case 'ingredients':
+      case 'details': {
+        const details = document.querySelector<HTMLDetailsElement>('.fc-step details')
+        if (details && command.kind !== 'ingredients') details.open = command.kind === 'details'
+        const target = command.kind === 'ingredients' ? document.querySelector('.fc-ingredients') : details
+        if (command.kind !== 'close') target?.scrollIntoView({block:'center',behavior:'smooth'})
+        break
+      }
       case 'clarifyStep':
         setNotice(`没听清步骤编号。这道菜共 ${selectedRecipe.steps.length} 步，请再说一次。`)
         break
@@ -443,7 +480,7 @@ export function useKitchenApp() {
     const jump = numberedJump(text)
     const video = stepVideo()
     if (video && !video.paused) {
-      if (!request && !jump && parseCommand(text, wakeWords)?.kind !== 'videoPause') return
+      if (!request && !jump && !/^(back|next|step|last|videoPause)$/.test(parseCommand(text, wakeWords)?.kind ?? '')) return
       video.pause()
     }
     if (handleVoiceCommand(text)) {
@@ -462,7 +499,7 @@ export function useKitchenApp() {
         openCoach()
         return
       }
-    } else if (!coachOpen) {
+    } else if (!coachOpen && !(isActionCandidate(text) && /请|帮我|给我|跳到|翻到|退回/.test(text))) {
       return
     }
     setLastVoiceCommand(question)
@@ -862,8 +899,9 @@ export function useKitchenApp() {
     )
   }
 
-  const resumeCooking = (recipeId: string, stepIndex: number) => {
-    const recipe = findRecipe(recipeId)
+  const resumeCooking = (recipeId: string, stepIndex: number, fallback?:Recipe) => {
+    const recipe = findRecipe(recipeId) ?? fallback
+    if(recipe && !findRecipe(recipeId))setImportedDetail(recipe)
     if (!recipe) {
       return
     }
@@ -902,6 +940,7 @@ export function useKitchenApp() {
         )
       }
 
+      if(timer.target?.recipeId===selectedRecipe.id)timer.cancel()
       setScreen('finish')
     } catch (error) {
       setNotice(
@@ -910,6 +949,19 @@ export function useKitchenApp() {
     } finally {
       setIsFinishing(false)
     }
+  }
+
+  const refreshRecommendations = async () => {
+    if (!selectedRecipe || refreshing) return
+    setRefreshing(true)
+    try {
+      const pool = await fetchRecommendations(selectedRecipe.id,true)
+      const old = new Set(recommendations.map(r=>r.id))
+      const other = pool.filter(r=>!old.has(r.id))
+      const start = Math.floor(Math.random()*other.length)
+      setRecommendations([...other.slice(start),...other.slice(0,start),...pool.filter(r=>old.has(r.id))].slice(0,3))
+    } catch { setNotice('刷新失败，请稍后重试。') }
+    finally { setRefreshing(false) }
   }
 
   const retryLoading = () => {
@@ -934,7 +986,7 @@ export function useKitchenApp() {
     screen,
     selectedRecipe,
     recipesData,
-    recommendations,
+    recommendations, refreshRecommendations, refreshing,
     searchQuery,
     difficulty,
     timeLimit,
@@ -965,7 +1017,7 @@ export function useKitchenApp() {
     setScreen,
     setSelectedRecipeId,
     setImportedDetail,
-    clearAccountData: () => {setRecipesData([]);setHistory([]);setImportedDetail(null);setSelectedRecipeId(null);setRecommendations([])},
+    clearAccountData: () => {timer.cancel();setRecipesData([]);setHistory([]);setImportedDetail(null);setSelectedRecipeId(null);setRecommendations([])},
     setSearchQuery,
     setDifficulty,
     setTimeLimit,

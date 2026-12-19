@@ -5,6 +5,7 @@ import './App.css'
 import { ChefFeed } from './features/kitchen/ChefFeed.js'
 import { CookScreen } from './features/kitchen/CookScreen.js'
 import { FinishScreen } from './features/kitchen/FinishScreen.js'
+import { formatTimer } from './features/kitchen/shared.js'
 import { HomeScreen } from './features/kitchen/HomeScreen.js'
 import { ImportScreen } from './features/kitchen/ImportScreen.js'
 import { PrepScreen } from './features/kitchen/PrepScreen.js'
@@ -448,17 +449,17 @@ function App() {
     setProfileView(nextView)
   }
 
-  const handleCreateRecipe = async (payload: Parameters<typeof createRecipeDraft>[0], file: File | null, publish:boolean) => {
+  const handleCreateRecipe = async (payload: Parameters<typeof createRecipeDraft>[0], file: File | null, publish:boolean,editId?:string) => {
     if (!isLoggedIn || isCreatingRecipe) return false
     setIsCreatingRecipe(true)
     let saved=false
     try {
-      const recipe=await createRecipeDraft(payload)
+      const recipe=editId?await requestJson<{id:string}>('/api/recipes/'+encodeURIComponent(editId)+'/edit',{method:'POST',body:JSON.stringify(payload)}):await createRecipeDraft(payload)
       saved=true
       if(file) await requestJson('/api/community/media/'+recipe.id,{method:'POST',headers:{'Content-Type':file.type},body:file})
       if(publish) await updateRecipeVisibility(recipe.id,'public')
-      if(publish)handleTabChange('community')
-      app.setNotice(publish?'已发布到厨友广场。':'已保存到我的菜谱。')
+
+      app.setNotice(publish?'已提交审核，通过后公开。':'已保存到我的菜谱。')
       return true
     } catch(error) {
       app.setNotice((saved?'已保存私有草稿，可在下方重新上传或发布。':'')+(error instanceof Error?error.message:'创建失败。'))
@@ -480,7 +481,7 @@ function App() {
       await updateRecipeVisibility(recipeId, visibility)
       refreshAccount()
       app.setReloadNonce((previous) => previous + 1)
-      app.setNotice(visibility === 'public' ? '菜谱已公开，其他用户可以看到了。' : '菜谱已设为私有。')
+      app.setNotice(visibility === 'public' ? '已提交审核，通过后公开。' : '菜谱已设为私有。')
     } catch (error) {
       app.setNotice(error instanceof Error ? error.message : '更新菜谱状态失败。')
     }
@@ -553,8 +554,32 @@ function App() {
     }
   }
 
+  const {timer}=app
+  const target=timer.target
+  const showReturn=target && (app.screen!=='cook'||app.selectedRecipe?.id!==target.recipeId)
+  const continueTimer=async()=>{
+    if(!target)return
+    try{
+      const recipe=catalog.find(r=>r.id===target.recipeId)??app.recipesData.find(r=>r.id===target.recipeId)
+        ??await fetchRecipe(target.recipeId,AbortSignal.timeout(12000))
+      setIsSearchScreenOpen(false)
+      app.closeCoach()
+      app.resumeCooking(target.recipeId,target.stepIndex,recipe)
+      if(timer.state==='finished')timer.cancel()
+    }catch{app.setNotice('暂时无法打开这道菜，请检查网络或菜谱权限后重试。')}
+  }
   return (
     <div className={`app-shell ${isCookingFlow ? 'app-shell-cooking' : 'app-shell-mobile'}`}>
+      {showReturn && <div className="timer-space">
+        <div className="timer-return">
+          <button onClick={()=>void continueTimer()}>
+            <strong>◷ {timer.state==='finished'?'时间到':(timer.state==='paused'?'已暂停 ':'')+formatTimer(timer.secondsLeft)}</strong>
+            <span><b>{target.title} · 第 {target.stepIndex+1} 步</b><small>{timer.label}{timer.state==='finished'?' · 请检查锅里状态':''}</small></span>
+            <b>继续做 ›</b>
+          </button>
+          {timer.state==='finished'&&<button aria-label="关闭计时提醒" onClick={timer.cancel}>×</button>}
+        </div>
+      </div>}
       {app.notice && (
         <div className="notice-banner" role="status">
           <span>{app.notice}</span>
@@ -635,7 +660,7 @@ function App() {
           {app.screen === 'finish' && app.selectedRecipe && (
             <FinishScreen
               selectedRecipe={app.selectedRecipe}
-              recommendations={app.recommendations}
+              recommendations={app.recommendations} onRefresh={app.refreshRecommendations} refreshing={app.refreshing}
               historyCount={app.history.length}
               currentRecipeCompletions={app.currentRecipeCompletions}
               isFavorite={app.selectedRecipe ? favoriteRecipeIds.includes(app.selectedRecipe.id) : false}
@@ -707,7 +732,7 @@ function App() {
             ) : (
               <>
                 {activeTab === 'home' && (
-                  <HomeScreen
+                  <HomeScreen personalized={isLoggedIn} key={authState?.user.id??"guest"}
                     recipesData={app.recipesData}
                     difficulty={app.difficulty as any}
                     timeLimit={app.timeLimit}
@@ -718,7 +743,7 @@ function App() {
               history={app.history}
                     requestedEntry={homeEntryRequest}
                     favoriteRecipeIds={favoriteRecipeIds}
-                    ongoingCookingSession={lastCookingSession}
+                    ongoingCookingSession={showReturn?null:lastCookingSession}
                     onResumeCooking={(recipeId, stepIndex) => app.resumeCooking(recipeId, stepIndex)}
                     onToggleFavorite={toggleFavoriteRecipe}
                     onRetry={app.retryLoading}
@@ -767,7 +792,7 @@ function App() {
                     onLogout={() => {
                       void handleLogout()
                     }}
-                    onCreateRecipe={handleCreateRecipe}
+                    revision={revision} onCreateRecipe={handleCreateRecipe}
                     onToggleRecipeVisibility={(recipeId, visibility) => {
                       void handleToggleRecipeVisibility(recipeId, visibility)
                     }}

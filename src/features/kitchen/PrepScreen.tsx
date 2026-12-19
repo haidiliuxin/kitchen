@@ -1,3 +1,4 @@
+import { RecipeByline } from './RecipeByline.js'
 import { useState } from 'react'
 import { coverPosition } from './recipeCover.js'
 import { formatMinutes } from './shared.js'
@@ -61,7 +62,7 @@ export function PrepScreen({
       <div className="rr-title">
         <div aria-hidden="true" style={{ backgroundPosition: coverPosition(selectedRecipe.title) }} />
         <div>
-          <h1>{selectedRecipe.title}</h1>
+          <h1>{selectedRecipe.title}</h1><RecipeByline recipe={selectedRecipe} />
           <span>{selectedRecipe.difficulty} · {formatMinutes(selectedRecipe.duration)} · {selectedRecipe.steps.length} 步</span>
         </div>
       </div>

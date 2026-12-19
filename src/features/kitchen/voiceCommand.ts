@@ -46,6 +46,11 @@ export function parseCommand(input: string, wakeWords: string[] = [], paused = f
     .sort((a, b) => b.length - a.length)
   const wake = names.find((w) => text.startsWith(w))
   if (wake) text = text.slice(wake.length)
+  text = text.replace(/([上下第零一两二三四五六七八九十0-9])(?:夜|叶|业|頁)(?=了|吧|吗|谢谢|可以吗|$)/g, '$1页')
+    .replace(/^(?:你能不能|你能|可不可以|劳驾|帮忙|请|麻烦你|麻烦|给我|帮我|直接|现在|一下子|再帮我|把我|带我|让他|让你|能不能|可以)+(?=翻|跳|退|切|回|转|去|往|上|下|第)/,'')
+    .replace(/^(?:退回到|退回|回退到|退到|切换至|跳回到|跳回|翻回到|翻回|翻一下到|翻去|转至|调到|跳去)(?=[上下第])/,'翻到')
+    .replace(/^(?:往|向)([前后])翻(?:一|1)?页$/,(_,dir)=>dir==='前'?'上一页':'下一页')
+  if (/^(?:翻到|跳到|跳转到|切到)?第几(?:页|步)$/.test(text)) return {kind:'clarifyStep'} as const
   const jump = numberedJump(text)
   if (jump) return jump
   if (/^(?:我想|我要|请|帮我|给我|直接)*(?:跳到|跳转到|切到|转到|翻到)第(?:[0-9零一二两三四五六七八九十]+|几)?(?:步|部|布|不)?$/.test(text))
@@ -72,6 +77,11 @@ export function parseCommand(input: string, wakeWords: string[] = [], paused = f
     .replace(/(?:可以吗|好吗|行吗|好不好|一下|谢谢|行不行|吗|吧|呀|啊|啦|了)+$/, '')
     .replace(/^(?:订|定|设|设置|设定|开启|开)(?:一个|个)?(?=.+闹钟$)/, '')
     .replace(/的?闹钟$/, '倒计时')
+  if (/^(打开|查看|显示)?(步骤目录|目录|步骤列表)$/.test(text)) return {kind:'menu'} as const
+  if (/^(展开|打开|查看|显示)(本步|步骤)?(详情|详解|注意事项)$/.test(text)) return {kind:'details'} as const
+  if (/^(查看|打开|显示|看看)(本步|这一步)?(食材|用料|配料)$/.test(text)) return {kind:'ingredients'} as const
+  if (/^(重置|重新开始)(计时器?|倒计时)$/.test(text)) return {kind:'reset'} as const
+  if (/^(收起|关闭)(详情|面板|小白教练|目录)?$/.test(text)) return {kind:'close'} as const
   if (paused && /^(继续|恢复)$/.test(text)) return { kind: 'resume' } as const
   if (/^(?:停|先停|停止朗读|别说|不读|别读|别念|停止播报|暂停播报|安静|闭嘴)$/.test(text))
     return { kind: 'silence' } as const

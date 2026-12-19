@@ -68,6 +68,7 @@ export type Recipe = {
   }
   visibility?: RecipeVisibility
   sourceType?: RecipeSourceType
+  publisherName?: string | null
   ownerUserId?: string | null
 }
 

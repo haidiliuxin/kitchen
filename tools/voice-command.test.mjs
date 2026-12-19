@@ -128,3 +128,23 @@ test('口语、同音字、视频控制与时间单位', () => {
   for (const text of ['不要下一步', '下一步怎么做', '还没做好', '计时三分钟吗'])
     assert.equal(parseCommand(text), null, text)
 })
+
+test('翻页口语、同音词和跟做工具', () => {
+  for (const phrase of ['给我翻到上一页','麻烦你帮我退回到上一页','小白教练给我翻到上一夜','往前翻一页'])
+    assert.deepEqual(parseCommand(phrase),{kind:'back'})
+  for (const phrase of ['跳到第3页','帮我跳转到第三页','调到第三夜','请帮我翻到第三页'])
+    assert.deepEqual(parseCommand(phrase),{kind:'step',index:2})
+  assert.equal(parseCommand('跳到第几页')?.kind,'clarifyStep')
+  assert.equal(parseCommand('打开步骤目录')?.kind,'menu')
+  assert.equal(parseCommand('重置计时器')?.kind,'reset')
+  assert.equal(parseCommand('展开详情')?.kind,'details')
+  assert.equal(parseCommand('别给我翻到上一页'),null)
+})
+test('模型工具调用必须在白名单且参数有效', async () => {
+  const {decodeAction,isActionCandidate}=await import('../src/cookingTools.ts')
+  assert.deepEqual(decodeAction({tool:'step',page:4},5),{kind:'step',index:3})
+  assert.deepEqual(decodeAction({tool:'timer',seconds:90},5),{kind:'timer',seconds:90})
+  for(const action of [{tool:'step',page:0},{tool:'step',page:6},{tool:'step',page:1.1},{tool:'timer',seconds:10800},{tool:'delete'},{tool:'constructor'},{tool:'next',extra:true}])
+    assert.equal(decodeAction(action,5),null)
+  for(const q of ['别给我翻到上一页','我不想跳到第三页','下一步怎么做','如果跳到第四页会怎样']) assert.equal(isActionCandidate(q),false)
+})

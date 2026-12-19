@@ -5,6 +5,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import express from 'express'
 import { changePassword, type AuthUser } from './auth.js'
 
+export function isReviewer(uid:string){
+  return !!uid && (process.env.KITCHEN_ADMIN_IDS??'').split(',').map(id=>id.trim()).includes(uid)
+}
 const uploads = path.resolve('data/uploads')
 const mediaTypes = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']
 const clean = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
@@ -272,13 +275,14 @@ export function installCommunity(
     const type = req.get('Content-Type')?.split(';')[0] ?? ''
     if (!validFile(req.body, type))
       return res.status(400).json({ message: '请上传 JPG、PNG、WebP、MP4 或 WebM。' })
-    const owns = db.prepare('SELECT 1 FROM recipes WHERE id=? AND owner_user_id=?')
+    const owns = db.prepare('SELECT 1 FROM recipes WHERE id=? AND owner_user_id=? AND visibility=\'private\' AND NOT EXISTS(SELECT 1 FROM recipe_reviews WHERE recipe_id=recipes.id AND status=\'pending\')')
     if (!owns.get(id, res.locals.uid)) return res.status(404).json({ message: '未找到你的菜谱。' })
     await mkdir(uploads, { recursive: true })
     const filename = randomUUID()
     const file = path.join(uploads, filename)
     try {
       await writeFile(file, req.body, { flag: 'wx' })
+      if (!owns.get(id,res.locals.uid)){await unlink(file);return res.sendStatus(409)}
       const previous = db.prepare('SELECT filename FROM recipe_media WHERE recipe_id=?').get(id)?.filename
       db.prepare('INSERT OR REPLACE INTO recipe_media VALUES(?,?,?)').run(id, filename, type)
       if (previous) await unlink(path.join(uploads, String(previous))).catch(() => undefined)
@@ -293,9 +297,9 @@ export function installCommunity(
     const row = db
       .prepare(
         `SELECT filename,mime FROM recipe_media m JOIN recipes r ON m.recipe_id=r.id
-      WHERE r.id=? AND (r.visibility='public' OR r.owner_user_id=?)`,
+      WHERE r.id=? AND (r.visibility='public' OR r.owner_user_id=? OR (?=1 AND EXISTS(SELECT 1 FROM recipe_reviews WHERE recipe_id=r.id AND status='pending')))`,
       )
-      .get(req.params.id, res.locals.uid)
+      .get(req.params.id, res.locals.uid,Number(isReviewer(res.locals.uid)))
     if (!row) return res.sendStatus(404)
     res.set('X-Content-Type-Options', 'nosniff')
     res.type(String(row.mime)).sendFile(String(row.filename), { root: uploads })

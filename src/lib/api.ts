@@ -71,6 +71,12 @@ export function buildMediaProxyUrl(url: string, referer?: string): string {
   return buildApiUrl(`/api/media/proxy?${params.toString()}`)
 }
 
+export async function reviewMedia(id:string){
+  const token=getAuthSession()?.token
+  const res=await fetch(buildApiUrl('/api/community/media/'+encodeURIComponent(id)),{headers:{Authorization:'Bearer '+token}})
+  if(!res.ok||token!==getAuthSession()?.token)throw new Error('媒体读取失败')
+  return URL.createObjectURL(await res.blob())
+}
 function getAuthSession(): AuthSession | null {
   if (typeof window === 'undefined') {
     return null
@@ -198,9 +204,10 @@ export async function recordCompletion(recipeId: string): Promise<CookingHistory
   })
 }
 
-export async function fetchRecommendations(excludeRecipeId?: string): Promise<Recipe[]> {
+export async function fetchRecommendations(excludeRecipeId?: string, refresh = false): Promise<Recipe[]> {
   const params = new URLSearchParams()
 
+  if (refresh) params.set('refresh','1')
   if (excludeRecipeId) {
     params.set('excludeRecipeId', excludeRecipeId)
   }

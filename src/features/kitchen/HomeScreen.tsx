@@ -1,10 +1,12 @@
+import { RecipeByline } from './RecipeByline.js'
 import { coverPosition } from './recipeCover.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef, useMemo } from 'react'
 import { difficultyOptions, formatMinutes, timeOptions } from './shared.js'
 import type { CookingHistoryEntry, Recipe } from '../../types.js'
 import type { TimeLimit } from './shared.js'
 
 type HomeScreenProps = {
+  personalized:boolean
   recipesData: Recipe[]
   difficulty: (typeof difficultyOptions)[number]
   timeLimit: TimeLimit
@@ -35,6 +37,37 @@ type HomeSubpage = 'history' | null
 
 
 export function HomeScreen(props: HomeScreenProps) {
+  const [offset,setOffset] = useState(0)
+  const start = offset % Math.max(1, props.recipesData.length)
+  const ranked = useMemo(() => {
+    if(!props.personalized)return props.recipesData
+    const prefs = new Map<string,number>()
+    const features = (r:Recipe) => [...new Set(r.ingredients.map(i=>i.name).filter(n=>!['盐','油','水','食用油','生抽','糖'].includes(n)))].map(n=>['食材'+n,3] as const)
+    const signals = (r:Recipe):[string,number][] => [
+      ...features(r).map(([k,w]):[string,number]=>[k,w]),
+      ...r.tags.map((tag):[string,number]=>['标签'+tag,1]),
+      [r.difficulty,0.6], ['时长'+Math.ceil(r.duration/15),0.8]]
+    const byId = new Map(props.recipesData.map(r=>[r.id,r]))
+    function learn(id:string,weight:number){
+      const r=byId.get(id)
+      if(r) for(const [k] of signals(r)) prefs.set(k,(prefs.get(k)??0)+weight)
+    }
+    props.favoriteRecipeIds.forEach(id=>learn(id,2))
+    props.history.slice(0,40).forEach((h,i)=>learn(h.recipeId,3/(1+i/8)))
+    return props.recipesData.map(r=>({r,score:signals(r).reduce((s,[k,w])=>s+w*Math.log1p(prefs.get(k)??0),0)
+      /Math.sqrt(1+r.ingredients.length)- (props.history.slice(0,3).some(h=>h.recipeId===r.id)?4:0)}))
+      .sort((a,b)=>b.score-a.score).map(item=>item.r)
+  },[props.personalized,props.recipesData,props.favoriteRecipeIds,props.history])
+  const displayed = [...ranked.slice(start), ...ranked.slice(0,start)]
+  const [slide,setSlide]=useState(0)
+  const touch=useRef(0)
+  const count=Math.min(5,displayed.length)
+  const active=slide%Math.max(count,1)
+  useEffect(()=>{
+    if(count<2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches)return
+    const id=setInterval(()=>{if(!document.hidden)setSlide(n=>(n+1)%count)},5500)
+    return ()=>clearInterval(id)
+  },[count,slide])
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [homeSubpage, setHomeSubpage] = useState<HomeSubpage>(null)
   const recentHistoryItems = props.history.reduce<Array<{ entry: CookingHistoryEntry; recipe: Recipe }>>((items, entry) => {
@@ -92,7 +125,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 {recentHistoryItems.slice(0, 6).map(({ entry, recipe }) => (
                   <article key={entry.id} className="import-history-item ds-card ds-card-asset">
                     <div>
-                      <strong>{recipe.title}</strong>
+                      <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                       <p>{recipe.difficulty} · {formatMinutes(recipe.duration)}</p>
                       <span>
                         {new Date(entry.finishedAt).toLocaleString('zh-CN', {
@@ -160,7 +193,14 @@ export function HomeScreen(props: HomeScreenProps) {
           继续做 · {ongoingRecipe.title}　 第 {props.ongoingCookingSession.stepIndex + 1} 步 ›
         </button>
       )}
-      <section aria-label="推荐菜谱">
+      <section aria-label="推荐菜谱" aria-busy={props.isRecipesLoading}>
+        <div className="recommend-heading">为你推荐
+          <button disabled={props.isRecipesLoading} onClick={()=>{
+            setSlide(0)
+            setOffset(n=>n+Math.max(1,Math.floor(props.recipesData.length/3)))
+            props.onRetry()
+          }}>{props.isRecipesLoading ? '刷新中…' : '↻ 刷新'}</button>
+        </div>
         {props.recipesError ? (
           <div className="status-card ds-card ds-card-state">
             <h3>菜谱暂时无法加载</h3>
@@ -173,15 +213,23 @@ export function HomeScreen(props: HomeScreenProps) {
           <div className="dish-loading" role="status" aria-label="正在加载菜谱"><i/><i/><i/></div>
         ) : (
           <div className="feed-grid">
-            {props.recipesData.length > 0 ? props.recipesData.map((recipe,index) => {
+            {props.recipesData.length > 0 ? displayed.slice(count-1).map((item,index) => {
+              const recipe=index===0?displayed[active]:item
               const saved = props.favoriteRecipeIds.includes(recipe.id)
               return (
-                <article className={index===0?"feed-item featured-dish":"feed-item"} key={recipe.id}>
+                <article className={index===0?"feed-item featured-dish":"feed-item"} key={recipe.id}
+                  onTouchStart={index?undefined:e=>{touch.current=e.touches[0].clientX}}
+                  onTouchEnd={index?undefined:e=>{
+                    const dx=e.changedTouches[0].clientX-touch.current
+                    if(Math.abs(dx)>48)setSlide((active+(dx<0?1:-1)+count)%count)
+                  }}>
+                  {index===0 && count>1 && <div className="dish-dots">{displayed.slice(0,count).map((r,i)=>
+                    <button key={r.id} aria-label={'推荐第'+(i+1)+'张'} aria-pressed={active===i} onClick={()=>setSlide(i)}/>)}</div>}
                   <button className="feed-open" onClick={() => props.onSelectRecipe(recipe.id)}>
                     <span className="feed-photo" aria-hidden="true">
                       <span style={{ backgroundPosition: coverPosition(recipe.title) }} />
                     </span>
-                    <strong>{recipe.title}</strong>
+                    <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                     <small>{formatMinutes(recipe.duration)} · {recipe.difficulty}</small>
                   </button>
                   <button className="feed-save" aria-label={(saved ? '取消收藏' : '收藏') + recipe.title}

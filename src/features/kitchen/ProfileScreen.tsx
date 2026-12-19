@@ -1,10 +1,11 @@
+import { RecipeByline } from './RecipeByline.js'
 import { coverPosition } from './recipeCover.js'
-import { useState } from 'react'
+import { useState,useEffect } from 'react'
 import type { Recipe, CookingHistoryEntry } from '../../types.js'
 import type { RecipeDraftPayload } from '../../types.js'
 import { AccountPanel } from './AccountPanel.js'
 import type { Chef } from '../../types.js'
-import { requestJson } from '../../lib/api.js'
+import { requestJson, reviewMedia } from '../../lib/api.js'
 
 export type ProfileView = 'overview' | 'favorites' | 'history' | 'imports' | 'posts'
 
@@ -29,7 +30,8 @@ type ProfileScreenProps = {
   onLoginPasswordChange: (value: string) => void
   onLoginSubmit: (mode: 'login' | 'register') => Promise<void>
   onLogout: () => void
-  onCreateRecipe: (payload: RecipeDraftPayload, file: File | null, publish: boolean) => Promise<boolean>
+  revision:number
+  onCreateRecipe: (payload: RecipeDraftPayload, file: File | null, publish: boolean,editId?:string) => Promise<boolean>
   onToggleRecipeVisibility: (recipeId: string, visibility: 'public' | 'private') => void
   onServerBaseUrlDraftChange: (value: string) => void
   onSaveServerBaseUrl: () => void
@@ -41,6 +43,16 @@ type ProfileScreenProps = {
   onOpenMyPost: (postId: string) => void
 }
 
+type Reviews={admin:boolean;mine:{recipe_id:string;status:string;reason:string}[];queue:{own:boolean;recipe:Recipe;revision:string;mime:string|null}[]}
+function Preview({id,mime}:{id:string;mime:string}){
+  const [url,setUrl]=useState('')
+  useEffect(()=>{
+    let disposed=false,src=''
+    reviewMedia(id).then(value=>{src=value;if(disposed)URL.revokeObjectURL(src);else setUrl(src)}).catch(()=>setUrl('error'))
+    return ()=>{disposed=true;if(src)URL.revokeObjectURL(src)}
+  },[id])
+  return !url?'加载附件…':url==='error'?'附件加载失败，请刷新':mime.startsWith('video/')?<video controls src={url} width="100%"/>:<img src={url} alt="待审成品" width="100%"/>
+}
 export function ProfileScreen({
   isLoggedIn,
   onBrowse,
@@ -62,7 +74,7 @@ export function ProfileScreen({
   onLoginPasswordChange,
   onLoginSubmit,
   onLogout,
-  onCreateRecipe,
+  revision,onCreateRecipe,
   onToggleRecipeVisibility,
   onServerBaseUrlDraftChange,
   onSaveServerBaseUrl,
@@ -73,11 +85,46 @@ export function ProfileScreen({
   onOpenImportHistory,
   onOpenMyPost,
 }: ProfileScreenProps) {
+  const [editing,setEditing]=useState<Recipe|null>(null)
+  const [reviews,setReviews]=useState<Reviews|null>(null)
+  const status=(id:string)=>reviews?.mine.find(v=>v.recipe_id===id)
+  useEffect(()=>{
+    let disposed=false
+    if(view==='posts'&&isLoggedIn)requestJson<Reviews>('/api/reviews').then(data=>{if(!disposed)setReviews(data)}).catch(()=>{if(!disposed)setMessage('审核列表加载失败')})
+    else setReviews(null)
+    return ()=>{disposed=true}
+  },[revision,view,isLoggedIn,serverBaseUrl])
+  function fill(r:Recipe|null){
+    setEditing(r);setRecipeTitle(r?.title??'');setRecipeDescription(r?.description??'');setRecipeServings(r?.servings??2)
+    setRecipeIngredientsText(r?.ingredients.map(i=>i.name+' '+i.amount).join('\n')??'')
+    setSteps(r?r.steps.map(({title,instruction,detail,durationMinutes,sensoryCue},sourceIndex)=>({title,instruction,detail,durationMinutes,sensoryCue,sourceIndex})):[emptyStep()])
+    setFile(null);setFileKey(n=>n+1);setMessage('')
+    document.querySelector('.profile-recipe-create-card')?.scrollIntoView({block:'start'})
+  }
+  async function decide(id:string,version:string,approve:boolean){
+    const reason=approve?'':window.prompt('请填写退回原因')?.trim()
+    if(!approve&&!reason)return
+    setBusy(true)
+    try{
+      await requestJson('/api/reviews/'+encodeURIComponent(id),{method:'POST',body:JSON.stringify({approve,revision:version,reason})})
+      onChanged()
+    }catch{setMessage('审核失败，请刷新后重试')}finally{setBusy(false)}
+  }
   const [recipeTitle, setRecipeTitle] = useState('')
   const [recipeDescription, setRecipeDescription] = useState('')
   const [recipeServings, setRecipeServings] = useState(2)
   const [recipeIngredientsText, setRecipeIngredientsText] = useState('')
-  const [recipeStepsText, setRecipeStepsText] = useState('')
+  const emptyStep=()=>({title:'',instruction:'',detail:'',durationMinutes:3,sensoryCue:'',sourceIndex:-1})
+  const [steps,setSteps]=useState(()=>[emptyStep()])
+  const videoLocked=editing?.steps.some(s=>s.video)
+  function changeStep(index:number,patch:Partial<typeof steps[number]>){
+    setSteps(items=>items.map((s,i)=>i===index?{...s,...patch}:s))
+  }
+  function moveStep(index:number,delta:number){
+    const next=[...steps]
+    next.splice(index+delta,0,...next.splice(index,1))
+    setSteps(next)
+  }
 
   const [file, setFile] = useState<File | null>(null)
   const [message, setMessage] = useState('')
@@ -104,19 +151,13 @@ export function ProfileScreen({
         const [name, ...amountParts] = line.split(/\s+/)
         return {
           name,
-          amount: amountParts.join(' ') || '适量',
+          amount: amountParts.join(' '),
         }
       })
-    const steps = recipeStepsText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line, index) => ({
-        title: `第 ${index + 1} 步`,
-        instruction: line,
-        durationMinutes: 3,
-      }))
-
+    if(steps.some(s=>!s.title.trim()||!s.instruction.trim()||!Number.isInteger(s.durationMinutes)||s.durationMinutes<1||s.durationMinutes>1440)){
+      setMessage('每步请填写标题、做法和1至1440的整数分钟');return
+    }
+    if(ingredients.some(i=>!i.amount)){setMessage('每行请填写食材和用量，以空格分隔');return}
     const saved = await onCreateRecipe(
       {
         title: recipeTitle.trim(),
@@ -127,16 +168,17 @@ export function ProfileScreen({
         tags: ['自制菜谱'],
       },
       file,
-      publish,
+      publish, editing?.id,
     )
     if (saved) {
+      setEditing(null)
       setRecipeTitle('')
       setRecipeDescription('')
       setRecipeIngredientsText('')
-      setRecipeStepsText('')
+      setSteps([emptyStep()])
       setFile(null)
       setFileKey((n) => n + 1)
-      setMessage('已保存，请在下方管理菜谱。')
+      setMessage('已保存，请在下方查看审核状态。')
     } else setMessage('保存失败，请检查网络和登录状态。')
   }
 
@@ -172,7 +214,7 @@ export function ProfileScreen({
                   <span style={{ backgroundPosition: coverPosition(recipe.title) }} />
                 </span>
                 <span>
-                  <strong>{recipe.title}</strong>
+                  <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                   <small>
                     {recipe.duration} 分钟 · {recipe.difficulty}
                   </small>
@@ -202,7 +244,7 @@ export function ProfileScreen({
                   {recentHistoryItems.map(({ entry, recipe }) => (
                     <article key={entry.id} className="import-history-item ds-card ds-card-asset">
                       <div>
-                        <strong>{recipe.title}</strong>
+                        <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                         <p>{recipe.difficulty}</p>
                         <span>
                           {new Date(entry.finishedAt).toLocaleString('zh-CN', {
@@ -259,7 +301,19 @@ export function ProfileScreen({
           {renderTopbar('我的菜谱')}
           <section className="panel mobile-page-section profile-posts-card ds-card-section">
             <div className="profile-recipe-create-card ds-card ds-card-task">
-              <h3>创建新菜谱</h3>
+              {reviews?.admin&&<section className="review-box"><h3>投稿审核 · {reviews.queue.length}</h3><button className="ghost-button" onClick={onChanged}>刷新审核列表</button>
+                {reviews.queue.map(({recipe:r,revision:v,mime,own})=><details key={v}><summary>{r.title} · {r.publisherName}{own?' · 本人投稿，待其他管理员审核':''}</summary>
+                  <p>{r.description} · {r.servings}人份</p>
+                  <p>{r.ingredients.map(i=>i.name+' '+i.amount).join('、')}</p>
+                  {r.steps.map((s,i)=><p key={i}>{i+1}. {s.title} · {s.durationMinutes} 分钟 · {s.instruction}<br/>{s.detail}<br/>{s.sensoryCue}</p>)}
+                  {mime&&<Preview id={r.id} mime={mime}/>}
+                  {!own&&<><button disabled={busy} className="primary-button" onClick={()=>void decide(r.id,v,true)}>通过并公开</button>
+                  <button disabled={busy} className="ghost-button" onClick={()=>void decide(r.id,v,false)}>退回</button></>}
+                </details>)}</section>}
+              <h3>{editing?'编辑菜谱':'创建新菜谱'}</h3>
+              <small>菜谱名、简介、人份、食材用量和带 * 的步骤字段必填，公开前需管理员审核。</small>
+              {editing&&<><p>保存会撤下公开版或取消原审核。分步视频请保留步骤顺序和数量。</p>
+              <button className="ghost-button" onClick={()=>fill(null)}>取消编辑</button></>}
               <label className="search-field">
                 <span>菜谱名</span>
                 <input
@@ -269,7 +323,7 @@ export function ProfileScreen({
                 />
               </label>
               <label className="search-field">
-                <span>简介 · 选填</span>
+                <span>简介</span>
                 <input
                   value={recipeDescription}
                   onChange={(event) => setRecipeDescription(event.target.value)}
@@ -287,21 +341,28 @@ export function ProfileScreen({
                 />
               </label>
               <label className="search-field">
-                <span>食材和用量 · 每行一种</span>
+                <span>食材和用量 · 每行一种，用空格分隔</span>
                 <textarea
                   value={recipeIngredientsText}
                   onChange={(event) => setRecipeIngredientsText(event.target.value)}
                   placeholder={'鸡翅 8 个\n生抽 2 勺\n蜂蜜 1 勺'}
                 />
               </label>
-              <label className="search-field">
-                <span>做法 · 每行一步</span>
-                <textarea
-                  value={recipeStepsText}
-                  onChange={(event) => setRecipeStepsText(event.target.value)}
-                  placeholder={'鸡翅划刀并腌 20 分钟\n放入空气炸锅 180 度 12 分钟\n翻面再烤 8 分钟'}
-                />
-              </label>
+              <h4>做法 · {steps.length} 步</h4>
+              {steps.map((s,i)=><section className="edit-step" key={i}>
+                <strong>第 {i+1} 步</strong>
+                <label>步骤标题 *<input required value={s.title} placeholder="例如：腌制鸡翅" onChange={e=>changeStep(i,{title:e.target.value})}/></label>
+                <label>具体做法 *<textarea required value={s.instruction} placeholder="鸡翅划刀，加入生抽拌匀" onChange={e=>changeStep(i,{instruction:e.target.value})}/></label>
+                <label>预计分钟 *<input type="number" min={1} max={1440} required value={s.durationMinutes||''} onChange={e=>changeStep(i,{durationMinutes:Number(e.target.value)})}/></label>
+                <label>详细说明（选填）<textarea value={s.detail} onChange={e=>changeStep(i,{detail:e.target.value})}/></label>
+                <label>完成标志（选填）<input value={s.sensoryCue} onChange={e=>changeStep(i,{sensoryCue:e.target.value})}/></label>
+                {!videoLocked&&<div>
+                  <button className="ghost-button" disabled={!i} onClick={()=>moveStep(i,-1)}>上移</button>
+                  <button className="ghost-button" disabled={i===steps.length-1} onClick={()=>moveStep(i,1)}>下移</button>
+                  <button className="ghost-button" disabled={steps.length===1} onClick={()=>setSteps(steps.filter((_,j)=>j!==i))}>删除</button>
+                </div>}
+              </section>)}
+              {!videoLocked&&<button className="ghost-button" disabled={steps.length>=100} onClick={()=>setSteps([...steps,emptyStep()])}>＋ 添加步骤</button>}
               <label className="search-field">
                 成品图或视频 · 选填，最大 80 MB
                 <input
@@ -318,12 +379,12 @@ export function ProfileScreen({
                   onClick={() => void submitRecipeDraft(publish)}
                   disabled={
                     isCreatingRecipe ||
-                    !recipeTitle.trim() ||
+                    !recipeTitle.trim() || !recipeDescription.trim() ||
                     !recipeIngredientsText.trim() ||
-                    !recipeStepsText.trim()
+                    !steps.length
                   }
                 >
-                  {isCreatingRecipe ? '保存中…' : publish ? '发布到广场' : '保存为私有菜谱'}
+                  {isCreatingRecipe ? '保存中…' : publish ? '提交审核' : '保存为私有菜谱'}
                 </button>
               ))}
               {message && <p role="status">{message}</p>}
@@ -339,16 +400,17 @@ export function ProfileScreen({
                     <div className="community-post-head">
                       <div>
                         <span className="section-kicker">
-                          {recipe.visibility === 'public' ? '已公开' : '私有'}
+                          {recipe.visibility === 'public' ? '已公开' : status(recipe.id)?.status==='pending'?'待审核':status(recipe.id)?.status==='rejected'?'已退回：'+status(recipe.id)?.reason:'私有'}
                         </span>
-                        <h3>{recipe.title}</h3>
+                        <h3>{recipe.title}</h3><RecipeByline recipe={recipe} />
                       </div>
                       <span className="community-like-pill">
                         {recipe.sourceType === 'imported' ? '导入' : '自制'}
                       </span>
                     </div>
                     <p>{recipe.description}</p>
-                    <label>
+                    <button className="ghost-button small-button" onClick={()=>fill(recipe)}>编辑菜谱</button>
+                    {recipe.visibility==='private'&&status(recipe.id)?.status!=='pending'&&<label>
                       上传或替换成品图 / 视频
                       <input
                         type="file"
@@ -377,7 +439,7 @@ export function ProfileScreen({
                           }
                         }}
                       />
-                    </label>
+                    </label>}
                     <div className="tag-row">
                       {recipe.tags.map((tag) => (
                         <span key={tag} className="tag">
@@ -396,11 +458,11 @@ export function ProfileScreen({
                       onClick={() =>
                         onToggleRecipeVisibility(
                           recipe.id,
-                          recipe.visibility === 'public' ? 'private' : 'public',
+                          recipe.visibility === 'public'||status(recipe.id)?.status==='pending' ? 'private' : 'public',
                         )
                       }
                     >
-                      {recipe.visibility === 'public' ? '设为私有' : '发布公开'}
+                      {recipe.visibility === 'public' ? '设为私有' : status(recipe.id)?.status==='pending'?'撤回审核':'提交审核'}
                     </button>
                   </article>
                 ))}

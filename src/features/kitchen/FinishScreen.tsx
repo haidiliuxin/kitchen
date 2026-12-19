@@ -1,8 +1,11 @@
+import { RecipeByline } from './RecipeByline.js'
 import type { Recipe } from '../../types.js'
 
 type FinishScreenProps = {
   selectedRecipe: Recipe
   recommendations: Recipe[]
+  onRefresh: () => void
+  refreshing: boolean
   historyCount: number
   currentRecipeCompletions: number
   isFavorite: boolean
@@ -17,7 +20,7 @@ type FinishScreenProps = {
 
 export function FinishScreen({
   selectedRecipe,
-  recommendations,
+  recommendations, onRefresh, refreshing,
   historyCount,
   currentRecipeCompletions,
   isFavorite,
@@ -87,12 +90,15 @@ export function FinishScreen({
           </div>
         </section>
 
+        <div className="recommend-heading">再试一道
+          <button disabled={refreshing} onClick={onRefresh}>{refreshing ? '刷新中…' : '↻ 换一批'}</button>
+        </div>
         <div className="next-grid">
           {recommendations.length > 0 ? (
             recommendations.map((recipe) => (
               <article key={recipe.id} className="next-card">
                 <span>{recipe.scene}</span>
-                <strong>{recipe.title}</strong>
+                <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                 <p>{recipe.highlight}</p>
                 <button className="ghost-button" onClick={() => onOpenRecipe(recipe.id)}>
                   去看看这道

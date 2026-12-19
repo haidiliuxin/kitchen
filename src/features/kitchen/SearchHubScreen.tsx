@@ -1,3 +1,4 @@
+import { RecipeByline } from './RecipeByline.js'
 import { formatMinutes } from './shared.js'
 import { coverPosition } from './recipeCover.js'
 import type { Recipe } from '../../types.js'
@@ -124,7 +125,7 @@ export function SearchHubScreen({
                 <span style={{ backgroundPosition: coverPosition(recipe.title) }} />
               </span>
               <span>
-                <strong>{recipe.title}</strong>
+                <strong>{recipe.title}</strong><RecipeByline recipe={recipe} />
                 <small>
                   {formatMinutes(recipe.duration)} · {recipe.difficulty} · {recipe.steps.length} 步
                 </small>

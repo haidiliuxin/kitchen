@@ -1,5 +1,6 @@
+import { planAction } from './cookingAgent.js'
 import { playbackKey, preparePlayback } from './playback.js'
-import { installCommunity } from './community.js'
+import { installCommunity, isReviewer } from './community.js'
 import { EdgeTTS } from 'node-edge-tts'
 import 'dotenv/config'
 import { existsSync } from 'node:fs'
@@ -65,6 +66,14 @@ function requireRequestUser(request: express.Request, response: express.Response
 
 function createUserRecipeFromPayload(payload: unknown, ownerUserId: string): Recipe {
   const record = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+  const valid=(v:unknown,max:number)=>typeof v==='string' && v.trim().length>0 && v.length<=max
+  if(!valid(record.title,100)||!valid(record.description,1000)||typeof record.servings!=='number'||!Number.isInteger(record.servings)||record.servings<1||record.servings>12)
+    throw new Error('请填写菜名（100字以内）、简介（1000字以内）和1至12人份')
+  if(Array.isArray(record.steps)&&record.steps.some(s=>s?.durationMinutes!==undefined&&(!Number.isInteger(s.durationMinutes)||s.durationMinutes<1||s.durationMinutes>1440)))
+    throw new Error('每步时长请填写1至1440的整数分钟')
+  if(!Array.isArray(record.ingredients)||record.ingredients.length>100||record.ingredients.some(i=>!valid(i?.name,100)||!valid(i?.amount,100))
+    ||!Array.isArray(record.steps)||record.steps.length>100||record.steps.some(i=>!valid(i?.instruction,2000)))
+    throw new Error('食材名称、用量和步骤必填，最多100项，每步最多2000字')
   const title = typeof record.title === 'string' && record.title.trim() ? record.title.trim() : '我的新菜谱'
   const description = typeof record.description === 'string' && record.description.trim()
     ? record.description.trim()
@@ -355,7 +364,61 @@ app.post('/api/recipes', (request, response) => {
   }
 })
 
-app.post('/api/recipes/:recipeId/visibility', (request, response) => {
+db.exec(`CREATE TABLE IF NOT EXISTS recipe_reviews(
+ recipe_id TEXT PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE,
+ revision TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', reviewer TEXT)`)
+app.post('/api/recipes/:id/edit',(req,res)=>{
+  const user=requireRequestUser(req,res)
+  if(!user)return
+  const old=getRecipeById(db,req.params.id,user.id)
+  if(!old || old.ownerUserId!==user.id)return res.sendStatus(403)
+  try{
+    const draft=createUserRecipeFromPayload(req.body,user.id)
+    if(old.steps.some(s=>s.video) && old.steps.length!==draft.steps.length)throw new Error('分步视频需保留原步骤数量和顺序')
+    const steps=draft.steps.map((step,i)=>{
+      const source=req.body.steps[i].sourceIndex
+      const prev=old.steps[old.steps.some(s=>s.video)||!Number.isInteger(source)?i:source]
+      if(!prev)return step
+      return {...prev,title:step.title,instruction:step.instruction,detail:step.detail,
+        durationMinutes:step.durationMinutes,sensoryCue:step.sensoryCue,
+        voiceover:step.voiceover,demoFrames:prev.title===step.title&&prev.instruction===step.instruction?prev.demoFrames:step.demoFrames}
+    })
+    res.json(saveImportedRecipe(db,{...old,title:draft.title,description:draft.description,servings:draft.servings,
+      ingredients:draft.ingredients,searchTokens:draft.searchTokens,steps,duration:steps.reduce((s,t)=>s+t.durationMinutes,0)},user.id,'private',old.sourceType,undefined,true))
+  }catch(e){res.status(400).json({message:e instanceof Error?e.message:'保存失败'})}
+})
+app.get('/api/reviews',(req,res)=>{
+  const user=requireRequestUser(req,res)
+  if(!user)return
+  const mine=db.prepare('SELECT recipe_id,status,reason FROM recipe_reviews JOIN recipes ON id=recipe_id WHERE owner_user_id=?').all(user.id)
+  const queue=isReviewer(user.id)?db.prepare(`SELECT v.recipe_id,v.revision,r.owner_user_id,m.mime FROM recipe_reviews v
+    JOIN recipes r ON r.id=v.recipe_id LEFT JOIN recipe_media m ON m.recipe_id=r.id
+    WHERE v.status='pending' ORDER BY v.rowid`).all().map(row=>({
+      own:row.owner_user_id===user.id,
+      revision:row.revision,mime:row.mime,recipe:getRecipeById(db,String(row.recipe_id),String(row.owner_user_id))
+    })):[]
+  res.json({mine,queue,admin:isReviewer(user.id)})
+})
+app.post('/api/reviews/:id',(req,res)=>{
+  const user=requireRequestUser(req,res)
+  if(!user)return
+  if(!isReviewer(user.id))return res.sendStatus(403)
+  const {revision,approve,reason}=req.body??{}
+  if(typeof approve!=='boolean'||typeof revision!=='string'||(!approve && (typeof reason!=='string'||!reason.trim())))return res.sendStatus(400)
+  const id=req.params.id
+  db.exec('BEGIN IMMEDIATE')
+  try{
+    const changed=db.prepare(`UPDATE recipe_reviews SET status=?,reason=?,reviewer=? WHERE recipe_id=? AND revision=? AND status='pending'
+      AND EXISTS(SELECT 1 FROM recipes WHERE id=? AND owner_user_id<>? AND visibility='private')`)
+      .run(approve?'approved':'rejected',approve?'':reason.trim().slice(0,300),user.id,id,revision,id,user.id)
+    if(!changed.changes){db.exec('ROLLBACK');return res.status(409).json({message:'稿件已变化，请刷新'})}
+    if(approve)db.prepare("UPDATE recipes SET visibility='public' WHERE id=?").run(id)
+    db.exec('COMMIT')
+    res.json({ok:true})
+  }catch(e){db.exec('ROLLBACK');throw e}
+})
+
+app.post('/api/recipes/:recipeId/visibility' , (request, response) => {
   const user = requireRequestUser(request, response)
   if (!user) {
     return
@@ -367,7 +430,17 @@ app.post('/api/recipes/:recipeId/visibility', (request, response) => {
     return
   }
 
-  const recipe = updateRecipeVisibility(db, request.params.recipeId, user.id, visibility)
+  const id=request.params.recipeId
+  const current=getRecipeById(db,id,user.id)
+  if(!current||current.ownerUserId!==user.id)return response.sendStatus(403)
+  if(visibility==='public'){
+    if(current.visibility!=='private')return response.sendStatus(409)
+    try{createUserRecipeFromPayload(current,user.id)}catch(e){return response.status(400).json({message:e instanceof Error?e.message:'请补全菜谱'})}
+    db.prepare("INSERT OR REPLACE INTO recipe_reviews(recipe_id,revision,status) VALUES(?,lower(hex(randomblob(16))),'pending')").run(id)
+    return response.json(current)
+  }
+  db.prepare('DELETE FROM recipe_reviews WHERE recipe_id=?').run(id)
+  const recipe = updateRecipeVisibility(db,id,user.id,'private')
   if (!recipe) {
     response.status(404).json({ message: '菜谱不存在，或你没有权限修改。' })
     return
@@ -449,7 +522,19 @@ app.get('/api/recommendations', (request, response) => {
       ? request.query.excludeRecipeId
       : undefined
 
-  response.json(getRecommendations(db, excludeRecipeId, userId))
+  response.json(getRecommendations(db, excludeRecipeId, userId, request.query.refresh === '1' ? 15 : 3))
+})
+
+app.post('/api/assistant/action', async (request, response) => {
+  const {text,page,count,timer} = request.body ?? {}
+  if (typeof text !== 'string' || !text.trim() || text.length > 180 ||
+      !Number.isSafeInteger(page) || !Number.isSafeInteger(count) || page < 1 || page > count || count > 500 ||
+      !['idle','running','paused','finished','expired','done'].includes(timer)) {
+    response.status(400).json({message:'指令参数无效'})
+    return
+  }
+  try { response.json({action:await planAction(text,page,count,timer)}) }
+  catch { response.json({action:null}) }
 })
 
 app.post('/api/voice/interpret', (request, response) => {

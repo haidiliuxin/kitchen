@@ -1,6 +1,6 @@
 :root {
-  --citrus: #db491e;
-  --spice: #af3614;
+  --citrus: #215746;
+  --spice: #215746;
   --linen: #f2f3ef;
   --ink: #202d27;
   --leaf: #215746;
@@ -178,7 +178,7 @@ body:has(.dish-feed, .chef-feed, .kitchen-profile) {
   font-weight: 750;
 }
 .kitchen-tabs button:nth-child(3) {
-  box-shadow: 0 4px 12px #d84b242f;
+  box-shadow: 0 4px 12px #2157462f;
 }
 .recipe-ready .rr-title > div:first-child {
   aspect-ratio: 1.65;
@@ -250,7 +250,7 @@ body:has(.dish-feed, .chef-feed, .kitchen-profile) {
 }
 .focus-cook .fc-step .step-estimate {
   color: var(--spice);
-  background: #fff0e6;
+  background: #e8f2eb;
   margin-bottom: 10px;
 }
 .focus-cook .fc-step h1 {
@@ -284,7 +284,7 @@ body:has(.dish-feed, .chef-feed, .kitchen-profile) {
 }
 .chef-post footer button[aria-pressed='true'] {
   color: var(--spice);
-  background: #fff2e9;
+  background: #e8f2eb;
 }
 .chef-person,
 .kitchen-profile .community-entry-grid,
@@ -396,7 +396,7 @@ body:has(.dish-feed, .chef-feed, .kitchen-profile) {
   background: var(--leaf);
 }
 :is(.dish-feed, .chef-feed, .focus-cook, .recipe-ready, .kitchen-profile) :focus-visible {
-  outline: 3px solid #d87943;
+  outline: 3px solid #297258;
   outline-offset: 2px;
 }
 @media (max-width: 365px) {
@@ -937,3 +937,36 @@ html:has(.studio) {
     }
   }
 }
+
+:root { --citrus:var(--leaf); --spice:#194637; --linen:#edf5ef }
+.recipe-byline { display:block; color:var(--subtle); font:500 13px/1.5 var(--body); overflow-wrap:anywhere }
+.feed-grid .feed-open .recipe-byline { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100% }
+.recommend-heading { display:flex; justify-content:space-between; align-items:center; font:700 17px var(--body); color:var(--ink); margin:4px 0 10px }
+.recommend-heading button { background:var(--linen); border:0; border-radius:24px; padding:0 14px; min-height:40px; font:600 14px var(--body); color:var(--leaf) }
+:root input[type=checkbox],:root input[type=radio] { accent-color:var(--leaf) }
+
+.featured-dish{position:relative;animation:recipe-in .35s ease-out}
+@keyframes recipe-in{from{opacity:.65;transform:translateX(8px)}to{opacity:1;transform:translateX(0)}}
+.dish-dots{display:flex;position:absolute;bottom:12px;right:10px;z-index:3}
+.dish-dots button{background:none;border:0;padding:0;width:24px;height:36px;display:grid;place-items:center}
+.dish-dots button::after{content:'';width:6px;height:6px;background:#ffffff88;border-radius:6px}
+.dish-dots button[aria-pressed=true]::after{width:17px;background:white}
+.review-box details{padding:14px;background:#edf5ef;border-radius:14px;overflow-wrap:anywhere;margin:10px 0}
+.review-box button{margin:6px}
+@media(prefers-reduced-motion:reduce){.featured-dish{animation:none}}
+
+.edit-step{display:grid;gap:12px;padding:14px;border-radius:16px;background:#eff6f2;min-width:0}
+.edit-step label{display:grid;gap:6px;font-size:14px;min-width:0}
+.edit-step :is(input,textarea){width:100%;min-width:0;border:1px solid #dae5df;border-radius:10px;background:white;padding:12px;font:inherit}
+.edit-step div{display:flex;gap:6px;flex-wrap:wrap}
+
+.timer-space{height:78px}
+.timer-return{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:50%;transform:translateX(-50%);width:min(94%,456px);display:flex;background:#154b39;color:white;z-index:990;border-radius:18px;box-shadow:0 5px 18px #123b3026}
+.timer-return button{background:none;color:white;border:0;padding:12px;display:flex;align-items:center;gap:10px;font-size:14px}
+.timer-return button:first-child{flex:1;min-width:0;text-align:left}
+.timer-return strong{font-variant-numeric:tabular-nums;font-size:17px;color:#c6f6cf}
+.timer-return span{display:grid;min-width:0;flex:1;gap:4px}
+.timer-return span>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.timer-return small{color:#d9eee4}
+.timer-return button+button{font-size:22px;padding-left:0}
+.timer-space+.notice-banner{top:calc(86px + env(safe-area-inset-top,0px))}

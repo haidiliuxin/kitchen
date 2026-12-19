@@ -1,7 +1,7 @@
 .chef-feed,
 .chef-person,
 .chef-modal {
-  color: #35231c;
+  color: #192e26;
   overflow-wrap: anywhere;
 }
 .chef-feed {
@@ -31,8 +31,8 @@
 .chef-modal button {
   font: 600 14px/1.3 var(--body, sans-serif);
   border: none;
-  color: #684136;
-  background: #faf1e8;
+  color: #215746;
+  background: #e8f2eb;
   min-height: 42px;
   padding: 8px 12px;
   border-radius: 24px;
@@ -40,13 +40,13 @@
 }
 .chef-feed button[aria-pressed='true'],
 .chef-person button[aria-pressed='true'] {
-  background: #ffe2cf;
-  color: #ae3a13;
+  background: #e8f2eb;
+  color: #215746;
 }
 .chef-feed .chef-primary,
 .chef-person .chef-primary {
   color: white;
-  background: #c74416;
+  background: #215746;
 }
 .chef-feed .chef-name {
   font-size: 16px;
@@ -65,11 +65,11 @@
 .chef-post,
 .chef-person,
 .chef-modal {
-  border: 1px solid #f2e6da;
+  border: 1px solid #e8f2eb;
   border-radius: 24px;
-  background: #fffdf9;
+  background: #f6faf7;
   padding: 17px;
-  box-shadow: 0 6px 30px #67351009;
+  box-shadow: 0 6px 30px #21574609;
 }
 .chef-post {
   padding: 0;
@@ -80,7 +80,7 @@
   padding: 10px 14px;
 }
 .chef-post footer {
-  border-top: 1px solid #f0e7df;
+  border-top: 1px solid #e8f2eb;
   justify-content: space-evenly;
 }
 .chef-post section {
@@ -92,7 +92,7 @@
   width: 100%;
   max-height: 57dvh;
   object-fit: contain;
-  background: #201713;
+  background: #192e26;
 }
 .chef-post video {
   height: 52dvh;
@@ -116,7 +116,7 @@
 }
 .chef-cook span,
 .chef-person small {
-  color: #885d4c;
+  color: #215746;
   font-size: 14px;
 }
 .chef-modal {
@@ -125,7 +125,7 @@
   margin: auto;
 }
 .chef-modal::backdrop {
-  background: #28160e80;
+  background: #192e2680;
 }
 .chef-person input,
 .chef-person textarea,
@@ -137,14 +137,14 @@
   box-sizing: border-box;
   font: inherit;
   font-size: 16px;
-  border: 1px solid #eadad0;
+  border: 1px solid #c5dbce;
   background: white;
   padding: 12px;
   border-radius: 12px;
   margin: 8px 0;
 }
 .chef-feed [role='alert'] {
-  color: #9e3616;
+  color: #215746;
 }
 .chef-feed button:disabled,
 .chef-person button:disabled {
