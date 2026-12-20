@@ -275,12 +275,18 @@ export function useKitchenApp() {
   }, [reloadNonce])
 
   const timer = useCookingTimer(label => {
-    if(screen==='cook'||!timer.target)setNotice(label + '：计时结束，请检查锅里的状态。')
+    setNotice(label + '：计时结束，请检查锅里的状态。')
     if (!document.hidden) {
       navigator.vibrate?.([250, 120, 250])
       void speak('时间到啦，看看锅里吧。')
     }
-  },screen==='cook'&&selectedRecipe?{recipeId:selectedRecipe.id,title:selectedRecipe.title,stepIndex:currentStepIndex}:undefined)
+  }, screen === 'cook' && selectedRecipe ? {
+    recipeId: selectedRecipe.id,
+    title: selectedRecipe.title,
+    stepIndex: currentStepIndex,
+    plan: prepPlan?.recipeId === selectedRecipe.id ? prepPlan : undefined,
+    missing: prepMissingIngredients,
+  } : undefined)
   useEffect(() => {
     if (screen !== 'cook') {
       setMenuOpen(false)
@@ -900,6 +906,7 @@ export function useKitchenApp() {
   }
 
   const resumeCooking = (recipeId: string, stepIndex: number, fallback?:Recipe) => {
+    const point = timer.reminders.find(item => item.target.recipeId === recipeId)?.target
     const recipe = findRecipe(recipeId) ?? fallback
     if(recipe && !findRecipe(recipeId))setImportedDetail(recipe)
     if (!recipe) {
@@ -909,6 +916,11 @@ export function useKitchenApp() {
     const safeIndex = Math.max(0, Math.min(stepIndex, recipe.steps.length - 1))
 
     startTransition(() => {
+      if (point) {
+        setPrepPlan(point.plan ?? null)
+        setPrepServings(point.plan?.requestedServings ?? recipe.servings)
+        setPrepMissingIngredients(point.missing ?? [])
+      }
       setSelectedRecipeId(recipeId)
       setScreen('cook')
       setCurrentStepIndex(safeIndex)
@@ -1017,7 +1029,7 @@ export function useKitchenApp() {
     setScreen,
     setSelectedRecipeId,
     setImportedDetail,
-    clearAccountData: () => {timer.cancel();setRecipesData([]);setHistory([]);setImportedDetail(null);setSelectedRecipeId(null);setRecommendations([])},
+    clearAccountData: () => {timer.cancelAll();setPrepPlan(null);setPrepMissingIngredients([]);setRecipesData([]);setHistory([]);setImportedDetail(null);setSelectedRecipeId(null);setRecommendations([])},
     setSearchQuery,
     setDifficulty,
     setTimeLimit,

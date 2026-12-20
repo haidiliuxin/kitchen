@@ -61,7 +61,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const displayed = [...ranked.slice(start), ...ranked.slice(0,start)]
   const [slide,setSlide]=useState(0)
   const touch=useRef(0)
-  const count=Math.min(5,displayed.length)
+  const count = Math.min(5, Math.max(1, displayed.length - 2))
   const active=slide%Math.max(count,1)
   useEffect(()=>{
     if(count<2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches)return

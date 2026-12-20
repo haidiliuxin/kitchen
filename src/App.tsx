@@ -248,6 +248,7 @@ function App() {
 
   const handleTabChange = (nextTab: MainTab) => {
     app.setNotice(null)
+    importAfterLogin.current = false
     setFollowing(false)
     setActiveTab(nextTab)
     setHomeView('default')
@@ -275,6 +276,7 @@ function App() {
       if (app.coachOpen) { app.closeCoach(); return true }
       if (app.menuOpen) { app.setMenuOpen(false); return true }
       app.disableVoice()
+      app.setNotice(null)
       app.setScreen('prep')
       return true
     }
@@ -335,7 +337,15 @@ function App() {
     setReturnToSearchAfterDetail(false)
   }
 
+  const importAfterLogin = useRef(false)
   const openImportScreen = () => {
+    if (!isLoggedIn) {
+      handleTabChange('profile')
+      setProfileView('overview')
+      importAfterLogin.current = true
+      app.setNotice('登录后即可导入菜谱。')
+      return
+    }
     app.setNotice(null)
     setIsSearchScreenOpen(false)
     setIsImportScreenOpen(true)
@@ -422,6 +432,11 @@ function App() {
       app.clearAccountData()
       setLastCookingSession(null)
       setAuthState(session)
+      if (importAfterLogin.current) {
+        importAfterLogin.current = false
+        setIsImportScreenOpen(true)
+        setImportScreenEntryRequest(previous => ({view:'default', token:previous.token+1}))
+      }
       setLoginPassword('')
       app.setReloadNonce((previous) => previous + 1)
       app.setNotice(session.isNewUser ? '已创建账户并登录。' : '登录成功。')
@@ -555,29 +570,35 @@ function App() {
   }
 
   const {timer}=app
-  const target=timer.target
-  const showReturn=target && (app.screen!=='cook'||app.selectedRecipe?.id!==target.recipeId)
-  const continueTimer=async()=>{
-    if(!target)return
+  const reminders = timer.reminders.filter(item => app.screen !== 'cook' || item.state === 'finished')
+  const showReturn = reminders.length > 0
+  const continueTimer = async (item: typeof reminders[number]) => {
+    const {target} = item
     try{
       const recipe=catalog.find(r=>r.id===target.recipeId)??app.recipesData.find(r=>r.id===target.recipeId)
         ??await fetchRecipe(target.recipeId,AbortSignal.timeout(12000))
       setIsSearchScreenOpen(false)
+      setIsImportScreenOpen(false)
+      setReturnToSearchAfterDetail(false)
       app.closeCoach()
       app.resumeCooking(target.recipeId,target.stepIndex,recipe)
-      if(timer.state==='finished')timer.cancel()
+      if(item.state==='finished') timer.dismiss(item.alarmId)
     }catch{app.setNotice('暂时无法打开这道菜，请检查网络或菜谱权限后重试。')}
   }
   return (
     <div className={`app-shell ${isCookingFlow ? 'app-shell-cooking' : 'app-shell-mobile'}`}>
       {showReturn && <div className="timer-space">
-        <div className="timer-return">
-          <button onClick={()=>void continueTimer()}>
-            <strong>◷ {timer.state==='finished'?'时间到':(timer.state==='paused'?'已暂停 ':'')+formatTimer(timer.secondsLeft)}</strong>
-            <span><b>{target.title} · 第 {target.stepIndex+1} 步</b><small>{timer.label}{timer.state==='finished'?' · 请检查锅里状态':''}</small></span>
-            <b>继续做 ›</b>
-          </button>
-          {timer.state==='finished'&&<button aria-label="关闭计时提醒" onClick={timer.cancel}>×</button>}
+        <div className="timer-stack">
+          {reminders.map(item => (
+            <div className="timer-return" key={item.alarmId}>
+              <button onClick={()=>void continueTimer(item)}>
+                <strong>◷ {item.state==='finished'?'时间到':(item.state==='paused'?'已暂停 ':'')+formatTimer(item.secondsLeft)}</strong>
+                <span><b>{item.target.title} · 第 {item.target.stepIndex+1} 步</b><small>{item.label}</small></span>
+                <b>继续做 ›</b>
+              </button>
+              {item.state==='finished' && <button aria-label="关闭计时提醒" onClick={()=>timer.dismiss(item.alarmId)}>×</button>}
+            </div>
+          ))}
         </div>
       </div>}
       {app.notice && (
@@ -769,7 +790,7 @@ function App() {
                   />
                 )}
                 {activeTab === 'profile' && (
-                  <ProfileScreen
+                  <ProfileScreen key={authState?.user.id ?? "guest"}
                     onBrowse={()=>handleTabChange('home')}
                     isLoggedIn={isLoggedIn}
                     loginIdentifier={loginIdentifier}
@@ -832,7 +853,7 @@ function App() {
                 ))}
               </nav>
               <dialog className="create-menu" ref={createMenu} aria-label="添加菜谱">
-                <button onClick={()=>{createMenu.current?.close();openImportScreen()}}>导入视频菜谱</button>
+                <button onClick={()=>{createMenu.current?.close();openImportScreen()}}>{isLoggedIn ? '导入视频菜谱' : '登录后导入菜谱'}</button>
                 <button onClick={()=>{createMenu.current?.close();handleTabChange('profile');if(isLoggedIn)setProfileView('posts')}}>{isLoggedIn?'制作与发布菜谱':'登录后发布菜谱'}</button>
                 <button onClick={()=>createMenu.current?.close()}>取消</button>
               </dialog>

@@ -91,7 +91,7 @@ export function parseCommand(input: string, wakeWords: string[] = [], paused = f
     return { kind: 'videoPlay' } as const
   if (/^(?:重播|重新播放|再放一遍)(?:这个|本步)?(?:视频|片段)$/.test(text))
     return { kind: 'videoReplay' } as const
-  if (/^(?:还剩多久|还剩多少时间|还有多久|计时还剩多久|倒计时还剩多少秒|还要等多久)$/.test(text))
+  if (/^(?:(?:倒计时|计时器?|闹钟)?(?:还剩下?|还有|剩下?)(?:多久|多长时间|多少时间|(?:多少|几)(?:分钟?|秒钟?|小时))|还要等多久)$/.test(text))
     return { kind: 'remaining' } as const
   if (/^(?:从头开始|第一步|重新开始第一步)$/.test(text)) return { kind: 'step', index: 0 } as const
   if (/^最后一(?:步|页)$/.test(text)) return { kind: 'last' } as const

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { numberedJump, parseCommand } from '../src/features/kitchen/voiceCommand.ts'
 
 for (const [text, expected] of [
+  ['还剩几分钟', {kind:'remaining'}],
+  ['计时器还剩多少秒', {kind:'remaining'}],
+  ['还剩几分钟可以下锅', null],
   ['小白教炼，切到下一布吧', { kind: 'next' }],
   ['请翻到第３步', { kind: 'step', index: 2 }],
   ['你能不能帮我计时一分半', { kind: 'timer', seconds: 90 }],
